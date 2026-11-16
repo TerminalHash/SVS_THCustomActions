@@ -58,36 +58,29 @@ namespace SVS_MAHelpers.Actions.StopHarassing
 
                 if (HasTrait(traits, TraitEvil))
                 {
-                    bool forced = Roll(EvilNoChance);
-                    if (forced) ForceNo(ansInfo);
-                    FakeAnswer.Set(npcIdx, false, forced);
+                    bool forced = Roll(EvilNoChance) && PickCustomAnswer.Force(ansInfo, 1);
+                    if (forced) FakeAnswer.Set(npcIdx, false, true);
                     Plugin.Info($"[StopHarass] Judge: Evil NPC idx={npcIdx} -> {(forced ? "NO" : "vanilla")}.");
                 }
                 else if (HasTrait(traits, TraitSchemer))
                 {
-                    bool fake = Roll(SchemerFakeChance);
-                    if (fake) _fakeYesIdx = npcIdx;
-                    FakeAnswer.Set(npcIdx, fake, false);
+                    // A fake YES is only meaningful when the actual answer is YES.
+                    bool fake = ansInfo.ans == 0 && Roll(SchemerFakeChance);
+                    if (fake)
+                    {
+                        _fakeYesIdx = npcIdx;
+                        FakeAnswer.Set(npcIdx, true, false);
+                    }
                     Plugin.Info($"[StopHarass] Judge: Schemer NPC idx={npcIdx} -> {(fake ? "fake YES" : "vanilla")}.");
                 }
                 else if (HasTrait(traits, TraitSelfish))
                 {
-                    bool forced = Roll(SelfishNoChance);
-                    if (forced) ForceNo(ansInfo);
-                    FakeAnswer.Set(npcIdx, false, forced);
+                    bool forced = Roll(SelfishNoChance) && PickCustomAnswer.Force(ansInfo, 1);
+                    if (forced) FakeAnswer.Set(npcIdx, false, true);
                     Plugin.Info($"[StopHarass] Judge: Selfish NPC idx={npcIdx} -> {(forced ? "NO" : "vanilla")}.");
                 }
             }
             catch (Exception ex) { Plugin.Info($"[StopHarass] Judge failed: {ex.Message}"); }
-        }
-
-        // YesNoJudgeManager.Judge turns ans back into YES for a PC with
-        // additional function 0x16 when rate > 0, so a forced NO zeroes it.
-        private static void ForceNo(SV.YesNoJudgeManager.AnswerInfo ansInfo)
-        {
-            if (ansInfo.ans == 2) return; // never replace 難聴
-            ansInfo.ans = 1;
-            if (ansInfo.rate > 0f) ansInfo.rate = 0f;
         }
 
         private static bool Roll(int chance) => UnityEngine.Random.Range(0, 100) < chance;

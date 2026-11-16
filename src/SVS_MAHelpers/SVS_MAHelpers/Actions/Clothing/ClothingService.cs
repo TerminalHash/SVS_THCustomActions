@@ -745,15 +745,19 @@ namespace SVS_MAHelpers.Actions.Clothing
                 if (commandID == ActionVars.BlackmailUnderwearActionNo
                     || commandID == ActionVars.LoveUnderwearActionNo)
                 {
+                    // Keep 難聴: only a YES/NO answer can be forced to NO.
+                    if (ansInfo.ans == 2) return;
                     int day = Utils.TryReadDay();
                     if (day < 0 || !PantiesLedger.HasHold(npcIdx, day)) return;
-                    ForceAnswer(ansInfo, 1, $"[Clothing] Forced NO answer for NPC idx={npcIdx} (PC holds their underwear, day {day}).");
+                    PickCustomAnswer.Force(ansInfo, 1,
+                        $"[Clothing] Forced NO answer for NPC idx={npcIdx} (PC holds their underwear, day {day}).");
                     FakeAnswer.Set(npcIdx, false, true);
                 }
                 else if (commandID == ActionVars.ReturnPantiesActionNo
                     && PantiesLedger.GetCount(npcIdx) <= 0)
                 {
-                    ForceAnswer(ansInfo, 2, $"[Clothing] Forced 難聴 answer for NPC idx={npcIdx} (no panties held).");
+                    PickCustomAnswer.Force(ansInfo, 2,
+                        $"[Clothing] Forced 難聴 answer for NPC idx={npcIdx} (no panties held).");
                 }
             }
             catch { }
@@ -776,15 +780,6 @@ namespace SVS_MAHelpers.Actions.Clothing
                 return npcIdx >= 0;
             }
             catch { return false; }
-        }
-
-        // YesNoJudgeManager.Judge can turn ans back into YES for a PC with
-        // additional function 0x16 when rate > 0 (verified), so zero the rate.
-        private static void ForceAnswer(SV.YesNoJudgeManager.AnswerInfo ansInfo, int answer, string log)
-        {
-            ansInfo.ans = answer;
-            if (ansInfo.rate > 0.0f) ansInfo.rate = 0.0f;
-            Plugin.Info(log);
         }
     }
 }

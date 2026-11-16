@@ -30,6 +30,7 @@ namespace SVS_ADVScenarioSwapper
         // configuration entries
         public static ConfigEntry<bool> VerboseLog = null!;
         public static ConfigEntry<bool> UseTraitSuffix = null!;
+        public static ConfigEntry<bool> AllowFakeAnswers = null!;
 
         public override void Load()
         {
@@ -39,6 +40,8 @@ namespace SVS_ADVScenarioSwapper
                 "Toggle additional lines for debug purpose.");
             UseTraitSuffix = Config.Bind("Behavior", "Use scenarios with suffix _traitxxx", false,
                 "For quick tests of unique dialogue lines or using non-hardcoded trait lines");
+            AllowFakeAnswers = Config.Bind("Behavior", "Allow fake answers", false,
+                "If enabled, every NPC could throw a fake answer (EXPERIMENTAL)");
 
             try { Hooks.PatchAll(); }
             catch (Exception ex) { Log.LogWarning($"[Hooks] Setup failed: {ex}"); }

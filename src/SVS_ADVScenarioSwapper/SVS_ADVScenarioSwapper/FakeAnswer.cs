@@ -26,16 +26,24 @@ namespace SVS_ADVScenarioSwapper
         public static void Reset() => Set(-1, false, false);
 
         /// <summary>
-        /// Take the marker for this NPC, if one was set. A marker for another
-        /// NPC stays pending. Returns true when a fake answer was recorded.
+        /// Peek at the marker for this NPC without consuming it. A marker for
+        /// another NPC stays pending. Returns true when a fake answer was
+        /// recorded.
         /// </summary>
-        internal static bool TryTake(int npcIdx, out bool fakeYes, out bool fakeNo)
+        internal static bool TryPeek(int npcIdx, out bool fakeYes, out bool fakeNo)
         {
             fakeYes = _fakeYes;
             fakeNo = _fakeNo;
-            if (npcIdx < 0 || npcIdx != _npcIdx) return false;
-            Reset();
-            return fakeYes || fakeNo;
+            return npcIdx >= 0 && npcIdx == _npcIdx && (fakeYes || fakeNo);
+        }
+
+        /// <summary>
+        /// Consume the marker only after the matching branch actually used it;
+        /// a marker for another NPC stays untouched.
+        /// </summary>
+        internal static void Clear(int npcIdx)
+        {
+            if (npcIdx >= 0 && npcIdx == _npcIdx) Reset();
         }
     }
 }

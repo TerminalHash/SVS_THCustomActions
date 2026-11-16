@@ -25,12 +25,16 @@ namespace SVS_ADVScenarioSwapper
     /// Trait suffixes are single lowercase tags: ADVLoader treats every
     /// '_'-separated word as its own tag, so multi-word names are collapsed
     /// (<c>_bwguys</c>, <c>_hotheaded</c>). The non-trait cases are
-    /// <c>_inlove</c>, <c>_male</c>, <c>_female</c>, <c>_singlemindinlove</c>
-    /// and <c>_guesscheat</c>. The numeric <c>_trait{id}</c> form is tried only
-    /// with the test setting.
+    /// <c>_inlove</c>, <c>_male</c>/<c>_female</c>/<c>_futa</c>,
+    /// <c>_pcmale</c>/<c>_pcfemale</c>/<c>_pcfuta</c>,
+    /// <c>_singlemindinlove</c> and <c>_guesscheat</c>. The numeric
+    /// <c>_trait{id}</c> form is tried only with the test setting.
+    /// Fake answers are runtime outcomes: a judge owner marks them and the
+    /// matching branch gets <c>_fakeyes</c>/<c>_fakeno</c>; the experimental
+    /// "Allow fake answers" setting adds the same variants for every NPC.
     /// Candidates must exist in the folder ADVLoader will search; several are
-    /// picked at random (<c>_guesscheat</c> is weighted higher), and only
-    /// <c>no_0</c> is swapped for NO answers.
+    /// picked at random (<c>_guesscheat</c> is weighted higher), and only the
+    /// generic <c>no_0</c>/<c>n_0</c> replies are swapped.
     /// </summary>
     internal static class ScenarioSwap
     {
@@ -94,6 +98,10 @@ namespace SVS_ADVScenarioSwapper
         private const string FakeYesSchemerSuffix = "_schemerfakeyes";
         private const string FakeNoSuffix = "_fakeno";
 
+        // Experimental generic fake answers ("Allow fake answers"): one in ten
+        // eligible answers offers the fake variant when no hardcoded judge did.
+        private const int GenericFakeChance = 10;
+
         // Last variant per asset: the doc forbids playing the same line twice
         // in a row when several candidates exist.
         private static readonly Dictionary<string, string> LastPick =
@@ -131,7 +139,8 @@ namespace SVS_ADVScenarioSwapper
                 var candidates = BuildCandidates(heroine, asset, variants);
                 if (candidates.Count == 0) return;
 
-                string suffix = PickWeighted(asset, candidates);
+                string? suffix = PickWeighted(asset, candidates);
+                if (suffix == null) return;
                 string flag = suffix.TrimStart('_').Replace("_", "");
                 if (!SetFlag(flag, true)) return;
 
@@ -141,18 +150,20 @@ namespace SVS_ADVScenarioSwapper
         }
 
         // special function for scenarios like "no" (NO answer in YesNoJudgeManager),
-        // "n" (難聴 answer in YesNoJudgeManager) or other specific cases.
+        // "n" ("What is that?" answer in YesNoJudgeManager) or other specific cases.
         private static bool isSpecificScenarios(string asset)
         {
-            // replace only no_0, all no_ scenarios based on actions/traits
+            // Only the generic reply branch is swapped: no_0 for NO and n_0
+            // for the "What is that?" reply. no_1+/n_1+ are action-specific
+            // and keep the base.
             if (asset.StartsWith("no_", StringComparison.OrdinalIgnoreCase)
                 || asset.StartsWith("n_", StringComparison.OrdinalIgnoreCase))
-                return string.Equals(asset, "no_0", StringComparison.OrdinalIgnoreCase);
+                return string.Equals(asset, "no_0", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(asset, "n_0", StringComparison.OrdinalIgnoreCase);
 
-            // replace only n_0, all n_ scenarios based on actions/traits
             if (string.Equals(asset, "no", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(asset, "n", StringComparison.OrdinalIgnoreCase))
-                return string.Equals(asset, "n_0", StringComparison.OrdinalIgnoreCase);
+                return false;
 
             // Split a trailing reply number and inspect the stem.
             int digits = asset.Length;
@@ -161,12 +172,10 @@ namespace SVS_ADVScenarioSwapper
 
             string stem = asset.Substring(0, digits);
             string number = asset.Substring(digits);
-            // search special parts of scenario
             if (stem.EndsWith("ln", StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (stem.EndsWith("no", StringComparison.OrdinalIgnoreCase))
-                return number == "0";
-            if (stem.EndsWith("n", StringComparison.OrdinalIgnoreCase))
+                return true; // numbered scenario line
+            if (stem.EndsWith("no", StringComparison.OrdinalIgnoreCase)
+                || stem.EndsWith("n", StringComparison.OrdinalIgnoreCase))
                 return number == "0";
             return true;
         }
@@ -175,13 +184,13 @@ namespace SVS_ADVScenarioSwapper
             HashSet<string> variants)
         {
             var list = new List<string>();
+            int pcSex = PcSex();
 
             try
             {
                 var answer = heroine.gameParameter?.individuality?.answer;
                 if (answer != null)
                 {
-                    int pcSex = PcSex();
                     for (int i = 0; i < answer.Length; i++)
                     {
                         int id = answer[i];
@@ -202,29 +211,59 @@ namespace SVS_ADVScenarioSwapper
             catch { }
 
             // MAHelpers marks a fake/forced answer for a specific NPC in
-            // FakeAnswer; the marker is consumed by this NPC's answer scenario.
+            // FakeAnswer. A fake YES belongs to the YES/base branch, a forced
+            // NO to the no_0 branch; the marker is consumed only when this
+            // asset is on the matching branch and the variant really exists,
+            // so an unrelated asset cannot steal or lose it.
+            bool marked = false;
             try
             {
                 var answer = heroine.gameParameter?.individuality?.answer;
-
                 int npcIdx = heroine.charasGameParam.Index;
-                if (FakeAnswer.TryTake(npcIdx, out bool fakeYes, out bool fakeNo))
+                if (FakeAnswer.TryPeek(npcIdx, out bool fakeYes, out bool fakeNo))
                 {
-                    if (fakeYes) AddIfExists(list, asset, FakeYesSuffix, variants);
-                    if (fakeNo) AddIfExists(list, asset, FakeNoSuffix, variants);
-
-                    // special case for schemer
-                    if (fakeYes && answer != null && HasTrait(answer, TraitSchemer))
-                        AddIfExists(list, asset, FakeYesSchemerSuffix, variants);
+                    marked = true;
+                    bool noBranch = IsReplyAsset(asset, "no", "0");
+                    bool whatIsThatBranch = IsReplyAsset(asset, "n", "0");
+                    bool used = false;
+                    if (fakeYes && !noBranch && !whatIsThatBranch)
+                    {
+                        used |= AddIfExists(list, asset, FakeYesSuffix, variants);
+                        if (answer != null && HasTrait(answer, TraitSchemer))
+                            used |= AddIfExists(list, asset, FakeYesSchemerSuffix, variants);
+                    }
+                    if (fakeNo && noBranch)
+                        used |= AddIfExists(list, asset, FakeNoSuffix, variants);
+                    if (used) FakeAnswer.Clear(npcIdx);
                 }
             }
             catch { }
 
+            // Experimental generic fake answers. Hardcoded judge cases keep
+            // their own marker and are never touched by the setting; this only
+            // adds a fake dialogue line for an NPC whose answer was not marked.
+            if (!marked && Plugin.AllowFakeAnswers != null && Plugin.AllowFakeAnswers.Value)
+                AddGenericFake(list, asset, variants);
+
+            // NPC block for sex-related scenarios. isFutanari only matters for
+            // a female, and the specific _futa line replaces _female.
             int sex = -1;
             try { sex = heroine.parameter.sex; } catch { }
+            bool futa = false;
+            try { futa = heroine.parameter.isFutanari; } catch { }
+
             if (sex == 0) AddIfExists(list, asset, "_male", variants);
+            else if (sex == 1 && futa) AddIfExists(list, asset, "_futa", variants);
             else if (sex == 1) AddIfExists(list, asset, "_female", variants);
 
+            // PC block for sex-related scenarios
+            bool pcFutanari = PcIsFutanari();
+
+            if (pcSex == 0) AddIfExists(list, asset, "_pcmale", variants);
+            else if (pcSex == 1 && pcFutanari) AddIfExists(list, asset, "_pcfuta", variants);
+            else if (pcSex == 1) AddIfExists(list, asset, "_pcfemale", variants);
+
+            // complex cases
             if (BothLovers(heroine)) AddIfExists(list, asset, "_inlove", variants);
             if (IsCheaterTowardsPc(heroine)) AddIfExists(list, asset, GuessCheatSuffix, variants);
 
@@ -233,26 +272,40 @@ namespace SVS_ADVScenarioSwapper
 
         // Uniform except for _guesscheat, which the doc wants used more often.
         // Excludes the asset's previous pick so a line never repeats twice in
-        // a row when another candidate exists.
-        private static string PickWeighted(string asset, List<string> candidates)
+        // a row; when the only unique variant just played, the default line is
+        // preferred instead of repeating it, so unique lines stay ahead of it.
+        // Returns null when the base scenario should play unchanged.
+        private static string? PickWeighted(string asset, List<string> candidates)
         {
-            if (candidates.Count > 1 && LastPick.TryGetValue(asset, out string? last))
+            if (LastPick.TryGetValue(asset, out string? last))
             {
+                if (candidates.Count == 1)
+                {
+                    if (candidates[0] != last) return Pick();
+                    LastPick.Remove(asset);
+                    return null;
+                }
                 var withoutLast = candidates.FindAll(c => c != last);
                 if (withoutLast.Count > 0) candidates = withoutLast;
             }
 
-            int total = 0;
-            foreach (var candidate in candidates) total += WeightOf(candidate);
-            int roll = UnityEngine.Random.Range(0, total);
-            foreach (var candidate in candidates)
+            return Pick();
+
+            // Weighted pick over the current candidates.
+            string Pick()
             {
-                roll -= WeightOf(candidate);
-                if (roll < 0) { LastPick[asset] = candidate; return candidate; }
+                int total = 0;
+                foreach (var candidate in candidates) total += WeightOf(candidate);
+                int roll = UnityEngine.Random.Range(0, total);
+                foreach (var candidate in candidates)
+                {
+                    roll -= WeightOf(candidate);
+                    if (roll < 0) { LastPick[asset] = candidate; return candidate; }
+                }
+                string fallback = candidates[candidates.Count - 1];
+                LastPick[asset] = fallback;
+                return fallback;
             }
-            string fallback = candidates[candidates.Count - 1];
-            LastPick[asset] = fallback;
-            return fallback;
         }
 
         private static int WeightOf(string suffix) =>
@@ -293,11 +346,54 @@ namespace SVS_ADVScenarioSwapper
             try { return SV.GameChara.Player?.parameter?.sex ?? -1; } catch { return -1; }
         }
 
-        private static void AddIfExists(List<string> list, string asset, string suffix,
+        private static bool PcIsFutanari()
+        {
+            try { return SV.GameChara.Player?.parameter?.isFutanari ?? false; } catch { return false; }
+        }
+
+        // True for the generic reply branch (standalone no_0/n_0 or embedded
+        // ...no0/...n0). no_1+/n_1+ and ln line numbers are not replies.
+        private static bool IsReplyAsset(string asset, string stem, string number)
+        {
+            if (asset.StartsWith("no_", StringComparison.OrdinalIgnoreCase)
+                || asset.StartsWith("n_", StringComparison.OrdinalIgnoreCase))
+                return string.Equals(asset, stem + "_" + number, StringComparison.OrdinalIgnoreCase);
+
+            if (string.Equals(asset, "no", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(asset, "n", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            int digits = asset.Length;
+            while (digits > 0 && char.IsDigit(asset[digits - 1])) digits--;
+            if (digits == asset.Length) return false;
+
+            string assetStem = asset.Substring(0, digits);
+            string assetNumber = asset.Substring(digits);
+            if (assetStem.EndsWith("ln", StringComparison.OrdinalIgnoreCase)) return false;
+            return assetStem.EndsWith(stem, StringComparison.OrdinalIgnoreCase)
+                && assetNumber == number;
+        }
+
+        // Experimental option: the answer itself stays vanilla; only the
+        // matching fake dialogue variant is offered, so no action effect is
+        // altered. Hardcoded judge markers bypass this (see BuildCandidates).
+        private static void AddGenericFake(List<string> list, string asset,
             HashSet<string> variants)
         {
-            if (string.IsNullOrEmpty(suffix) || list.Contains(suffix)) return;
-            if (variants.Contains(asset + suffix + ".json")) list.Add(suffix);
+            if (UnityEngine.Random.Range(0, 100) >= GenericFakeChance) return;
+            if (IsReplyAsset(asset, "no", "0"))
+                AddIfExists(list, asset, FakeNoSuffix, variants);
+            else if (!IsReplyAsset(asset, "n", "0"))
+                AddIfExists(list, asset, FakeYesSuffix, variants);
+        }
+
+        private static bool AddIfExists(List<string> list, string asset, string suffix,
+            HashSet<string> variants)
+        {
+            if (string.IsNullOrEmpty(suffix) || list.Contains(suffix)) return false;
+            if (!variants.Contains(asset + suffix + ".json")) return false;
+            list.Add(suffix);
+            return true;
         }
 
         // Mirrors ADVLoader.SideLoadADV: the scenario type selects the root,

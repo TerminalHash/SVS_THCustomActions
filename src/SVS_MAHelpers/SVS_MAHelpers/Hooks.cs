@@ -9,6 +9,8 @@ using SV.Talk;
 using SVS_MAHelpers.Actions.Clothing;
 using SVS_MAHelpers.Actions.IgnoreMe;
 using SVS_MAHelpers.Actions.MoveAway;
+using SVS_MAHelpers.Actions.StopHarassing;
+using SVS_ADVScenarioSwapper;
 
 namespace SVS_MAHelpers
 {
@@ -120,19 +122,6 @@ namespace SVS_MAHelpers
 
         // -------------------------------------------------------------- scenario
 
-        // Scenario Swap: set the ADVLoader tag before ADVLoader's own
-        // OpenData.Load prefix (priority 200) resolves the tag file. The asset
-        // name is deliberately not rewritten, so the load watch below still
-        // sees the name the game asked for (a_509, no_0, ...).
-        [HarmonyPrefix]
-        [HarmonyPriority(300)]
-        [HarmonyPatch(typeof(ADV.OpenData), nameof(ADV.OpenData.Load), typeof(string), typeof(string))]
-        private static void OpenDataLoadPrefix(string bundle, string asset)
-        {
-            try { ScenarioSwap.OnOpenDataLoad(bundle, asset); }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Scenario swap failed: {ex.Message}"); }
-        }
-
         // One watch for every custom scenario load: trigger arming, ask capture
         // and the refusal watch all share it.
         [HarmonyPostfix]
@@ -237,9 +226,11 @@ namespace SVS_MAHelpers
         // Force answers: the answer judge is the only place that decides
         // YES/NO/難聴. EachJudgment calls every answer table in turn; only the
         // table that owns this commandID returns true, so this runs at most
-        // once per judgment and never for unrelated commands. 506/509 force NO
-        // when the pair is held today; 510 forces 難聴 when it is not; 507
-        // (full strip) is not an underwear take and is left alone.
+        // once per judgment and never for unrelated commands. 505 runs its own
+        // trait judge; 506/509 force NO when the pair is held today; 510 forces
+        // 難聴 when it is not; 507 (full strip) is left alone. Priority 400 keeps
+        // the 505 edit after CustomLogic (800) and before CGB (300).
+        [HarmonyPriority(400)]
         [HarmonyPostfix]
         [HarmonyPatch(typeof(SV.BaseAnswer), nameof(SV.BaseAnswer.Judge))]
         private static void AnswerJudgePostfix(
@@ -248,7 +239,13 @@ namespace SVS_MAHelpers
             int _commandID,
             bool __result)
         {
+            // EachJudgment stops at the table that owns the command, so the
+            // true call is the current judge. Resetting before the gate also
+            // drops a stale marker from an earlier judgment.
+            FakeAnswer.Reset();
             if (!__result) return;
+            try { HarassService.AdjustJudge(_commandID, _ansInfo, _ynInfo); }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Harass judge hook failed: {ex.Message}"); }
             try { ClothingService.AdjustJudge(_commandID, _ansInfo, _ynInfo); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Answer judge hook failed: {ex.Message}"); }
         }
