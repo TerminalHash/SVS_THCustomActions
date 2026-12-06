@@ -1,0 +1,139 @@
+{
+  "scenarios": [
+    {
+      "csv": "ask_100.csv",
+      "file": "ask_100.json",
+      "template": "ask_100.json"
+    },
+    {
+      "csv": "bmail_100.csv",
+      "file": "chara_bmail100.json",
+      "template": "chara_bmail100.json"
+    },
+    {
+      "csv": "bmail_101.csv",
+      "file": "chara_bmail101.json",
+      "template": "chara_bmail101.json"
+    },
+    {
+      "csv": "gossip_100.csv",
+      "file": "chara_gossip100.json",
+      "template": "chara_gossip100.json"
+    },
+    {
+      "csv": "help_100.csv",
+      "file": "chara_help100.json",
+      "template": "chara_help100.json"
+    },
+    {
+      "csv": "move_100.csv",
+      "file": "move_100.json",
+      "template": "move_100.json"
+    },
+    {
+      "csv": "skinship_100.csv",
+      "file": "skinship_100.json",
+      "template": "skinship_100.json"
+    },
+    {
+      "csv": "skinship_101.csv",
+      "file": "skinship_101.json",
+      "template": "skinship_101.json"
+    },
+    {
+      "csv": "skinship_102.csv",
+      "file": "skinship_102.json",
+      "template": "skinship_102.json"
+    },
+    {
+      "csv": "item_100.csv",
+      "file": "chara_item100.json",
+      "template": "chara_item100.json"
+    },
+    {
+      "csv": "ask100_traits_inlove.csv",
+      "file": "ask100_traits/ask_100_inlove.json",
+      "template": "ask100_traits/ask_100_inlove.json"
+    },
+    {
+      "csv": "ask100_traits_perverted.csv",
+      "file": "ask100_traits/ask_100_perveted.json",
+      "template": "ask100_traits/ask_100_perveted.json"
+    },
+    {
+      "csv": "ask100_traits_singleminded.csv",
+      "file": "ask100_traits/ask_100_singlemindinlove.json",
+      "template": "ask100_traits/ask_100_singlemindinlove.json"
+    },
+    {
+      "csv": "ask100_traits_shy.csv",
+      "file": "ask100_traits/ask_100_shy.json",
+      "template": "ask100_traits/ask_100_shy.json"
+    },
+    {
+      "csv": "bmail100_traits_masochist.csv",
+      "file": "bmail100_traits/chara_bmail100_masochist.json",
+      "template": "bmail100_traits/chara_bmail100_masochist.json"
+    },
+    {
+      "csv": "bmail100_traits_inlove.csv",
+      "file": "bmail100_traits/chara_bmail100_inlove.json",
+      "template": "bmail100_traits/chara_bmail100_inlove.json"
+    },
+    {
+      "csv": "bmail101_traits_masochist.csv",
+      "file": "bmail101_traits/chara_bmail101_masochist.json",
+      "template": "bmail101_traits/chara_bmail101_masochist.json"
+    },
+    {
+      "csv": "bmail101_traits_inlove.csv",
+      "file": "bmail101_traits/chara_bmail101_inlove.json",
+      "template": "bmail101_traits/chara_bmail101_inlove.json"
+    },
+    {
+      "csv": "help100_traits_inlove.csv",
+      "file": "help100_traits/chara_help100_inlove.json",
+      "template": "help100_traits/chara_help100_inlove.json"
+    },
+    {
+      "csv": "help100_traits_evil.csv",
+      "file": "help100_traits/chara_help100_evil.json",
+      "template": "help100_traits/chara_help100_evil.json"
+    },
+    {
+      "csv": "help100_traits_selfish.csv",
+      "file": "help100_traits/chara_help100_selfish.json",
+      "template": "help100_traits/chara_help100_selfish.json"
+    },
+    {
+      "csv": "help100_traits_schemer.csv",
+      "file": "help100_traits/chara_help100_schemer.json",
+      "template": "help100_traits/chara_help100_schemer.json"
+    },
+    {
+      "csv": "move100_traits_guesscheat.csv",
+      "file": "move100_traits/move_100_guesscheat.json",
+      "template": "move100_traits/move_100_guesscheat.json"
+    },
+    {
+      "csv": "move100_traits_inlove.csv",
+      "file": "move100_traits/move_100_inlove.json",
+      "template": "move100_traits/move_100_inlove.json"
+    },
+    {
+      "csv": "move100_traits_perveted.csv",
+      "file": "move100_traits/move_100_perveted.json",
+      "template": "move100_traits/move_100_perveted.json"
+    },
+    {
+      "csv": "move100_traits_shy.csv",
+      "file": "move100_traits/move_100_shy.json",
+      "template": "move100_traits/move_100_shy.json"
+    },
+    {
+      "csv": "move100_traits_singlemindinlove.csv",
+      "file": "move100_traits/move_100_singlemindinlove.json",
+      "template": "move100_traits/move_100_singlemindinlove.json"
+    }
+  ]
+}

@@ -1,0 +1,202 @@
+{
+  "c000": {
+    "folder": "0_f_Ordinary",
+    "speaker": "[H]"
+  },
+  "c100": {
+    "folder": "100_m_Nice Guy",
+    "speaker": "[M]"
+  },
+  "c101": {
+    "folder": "101_m_Hotshot",
+    "speaker": "[M]"
+  },
+  "c102": {
+    "folder": "102_m_Innocent",
+    "speaker": "[M]"
+  },
+  "c103": {
+    "folder": "103_m_Vagabond",
+    "speaker": "[M]"
+  },
+  "c010": {
+    "folder": "10_f_Reserved",
+    "speaker": "[H]"
+  },
+  "c011": {
+    "folder": "11_f_Ojousama",
+    "speaker": "[H]"
+  },
+  "c012": {
+    "folder": "12_f_Relaxed",
+    "speaker": "[H]"
+  },
+  "c013": {
+    "folder": "13_f_Otaku",
+    "speaker": "[H]"
+  },
+  "c014": {
+    "folder": "14_f_Mischievous",
+    "speaker": "[H]"
+  },
+  "c015": {
+    "folder": "15_f_Energetic",
+    "speaker": "[H]"
+  },
+  "c001": {
+    "folder": "1_f_Cheeky",
+    "speaker": "[H]"
+  },
+  "c200": {
+    "folder": "200_MOD_f_Lively (AA2)",
+    "speaker": "[H]"
+  },
+  "c210": {
+    "folder": "210_MOD_f_Harsh (AA2)",
+    "speaker": "[H]"
+  },
+  "c224": {
+    "folder": "224_MOD_m_Gentle (AA2)",
+    "speaker": "[M]"
+  },
+  "c225": {
+    "folder": "225_MOD_m_Positive (AA2)",
+    "speaker": "[M]"
+  },
+  "c226": {
+    "folder": "226_MOD_m_Otaku (AA2)",
+    "speaker": "[M]"
+  },
+  "c227": {
+    "folder": "227_MOD_m_Savage (AA2)",
+    "speaker": "[M]"
+  },
+  "c228": {
+    "folder": "228_MOD_m_Schemer (AA2)",
+    "speaker": "[M]"
+  },
+  "c229": {
+    "folder": "229_MOD_m_Warm (AA2)",
+    "speaker": "[M]"
+  },
+  "c002": {
+    "folder": "2_f_Cool",
+    "speaker": "[H]"
+  },
+  "c003": {
+    "folder": "3_f_Gyaru",
+    "speaker": "[H]"
+  },
+  "c004": {
+    "folder": "4_f_Hesitant",
+    "speaker": "[H]"
+  },
+  "c005": {
+    "folder": "5_f_Bewitching",
+    "speaker": "[H]"
+  },
+  "c006": {
+    "folder": "6_f_Innocent",
+    "speaker": "[H]"
+  },
+  "c007": {
+    "folder": "7_f_Motherly",
+    "speaker": "[H]"
+  },
+  "c008": {
+    "folder": "8_f_Devilish",
+    "speaker": "[H]"
+  },
+  "c009": {
+    "folder": "9_f_Yankee",
+    "speaker": "[H]"
+  },
+  "c201": {
+    "folder": "201_MOD_f_Delicate (AA2)",
+    "speaker": "[H]"
+  },
+  "c202": {
+    "folder": "202_MOD_f_Cheerful (AA2)",
+    "speaker": "[H]"
+  },
+  "c203": {
+    "folder": "203_MOD_f_Quiet (AA2)",
+    "speaker": "[H]"
+  },
+  "c204": {
+    "folder": "204_MOD_f_Playful (AA2)",
+    "speaker": "[H]"
+  },
+  "c205": {
+    "folder": "205_MOD_f_Frisky (AA2)",
+    "speaker": "[H]"
+  },
+  "c206": {
+    "folder": "206_MOD_f_Kind (AA2)",
+    "speaker": "[H]"
+  },
+  "c207": {
+    "folder": "207_MOD_f_Joyful (AA2)",
+    "speaker": "[H]"
+  },
+  "c208": {
+    "folder": "208_MOD_f_Ordinary (AA2)",
+    "speaker": "[H]"
+  },
+  "c209": {
+    "folder": "209_MOD_f_Irritated (AA2)",
+    "speaker": "[H]"
+  },
+  "c211": {
+    "folder": "211_MOD_f_Sweet (AA2)",
+    "speaker": "[H]"
+  },
+  "c212": {
+    "folder": "212_MOD_f_Creepy (AA2)",
+    "speaker": "[H]"
+  },
+  "c213": {
+    "folder": "213_MOD_f_Reserved (AA2)",
+    "speaker": "[H]"
+  },
+  "c214": {
+    "folder": "214_MOD_f_Dignified (AA2)",
+    "speaker": "[H]"
+  },
+  "c215": {
+    "folder": "215_MOD_f_Aloof (AA2)",
+    "speaker": "[H]"
+  },
+  "c216": {
+    "folder": "216_MOD_f_Smart (AA2)",
+    "speaker": "[H]"
+  },
+  "c217": {
+    "folder": "217_MOD_f_Genuine (AA2)",
+    "speaker": "[H]"
+  },
+  "c218": {
+    "folder": "218_MOD_f_Mature (AA2)",
+    "speaker": "[H]"
+  },
+  "c219": {
+    "folder": "219_MOD_f_Lazy (AA2)",
+    "speaker": "[H]"
+  },
+  "c220": {
+    "folder": "220_MOD_f_Manly (AA2)",
+    "speaker": "[H]"
+  },
+  "c221": {
+    "folder": "221_MOD_f_Cadet (AA2)",
+    "speaker": "[H]"
+  },
+  "c222": {
+    "folder": "222_MOD_f_Caring (AA2)",
+    "speaker": "[H]"
+  },
+  "c223": {
+    "folder": "223_MOD_f_Carefree (AA2)",
+    "speaker": "[H]"
+  }
+}
