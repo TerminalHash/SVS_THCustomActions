@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using ADV;
 using UnityEngine;
 
@@ -102,10 +103,13 @@ namespace SVS_ADVScenarioSwapper
         // eligible answers offers the fake variant when no hardcoded judge did.
         private const int GenericFakeChance = 10;
 
-        // Last variant per asset: the doc forbids playing the same line twice
-        // in a row when several candidates exist.
+        // Last variant per asset/heroine/save. Keying only by asset allowed another
+        // NPC or a new save to break the no-repeat guarantee.
         private static readonly Dictionary<string, string> LastPick =
             new(StringComparer.OrdinalIgnoreCase);
+        private static object? _save;
+        private static bool _resolveWarned;
+        private static bool _flagWarned;
 
         // ADVLoader uses these relative roots; AddADVList can override them.
         private static readonly Dictionary<string, string> DefaultFolders = new()
@@ -130,23 +134,67 @@ namespace SVS_ADVScenarioSwapper
             {
                 if (string.IsNullOrEmpty(asset) || !isSpecificScenarios(asset)) return;
 
+                var save = Manager.Game.saveData;
+                if (!ReferenceEquals(_save, save))
+                {
+                    _save = save;
+                    LastPick.Clear();
+                }
+
                 SaveData.Actor? heroine = CurrentHeroine();
-                if (heroine == null) return;
 
                 var variants = ExistingVariants(heroine, bundle, asset);
                 if (variants == null || variants.Count == 0) return;
 
-                var candidates = BuildCandidates(heroine, asset, variants);
+                var candidates = BuildCandidates(heroine, asset, variants, out int? fakeMarkerCommandNo);
                 if (candidates.Count == 0) return;
 
-                string? suffix = PickWeighted(asset, candidates);
+                string repeatKey = RepeatKey(asset, heroine, save);
+                string? suffix = PickWeighted(repeatKey, candidates);
                 if (suffix == null) return;
                 string flag = suffix.TrimStart('_').Replace("_", "");
                 if (!SetFlag(flag, true)) return;
 
+                LastPick[repeatKey] = suffix;
+                int npcIdx = NpcIdx(heroine);
+                if (fakeMarkerCommandNo.HasValue && IsFakeSuffix(suffix))
+                    FakeAnswer.Clear(npcIdx, fakeMarkerCommandNo.Value);
+
                 Plugin.Info($"[Swap] '{asset}' + '{suffix}' ({TraitIds(heroine)}).");
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[Swap] Scenario swap failed: {ex.Message}"); }
+        }
+
+        internal static void ResetState()
+        {
+            _save = null;
+            LastPick.Clear();
+            _resolveWarned = false;
+            _flagWarned = false;
+            FakeAnswer.ResetAll();
+        }
+
+        private static string RepeatKey(string asset, SaveData.Actor? heroine, object? save)
+        {
+            int npcIdx = NpcIdx(heroine);
+            int saveId = save == null ? 0 : RuntimeHelpers.GetHashCode(save);
+            return asset + "|" + saveId + "|" + npcIdx;
+        }
+
+        private static int NpcIdx(SaveData.Actor? heroine)
+        {
+            try { return heroine?.charasGameParam?.Index ?? -1; }
+            catch { return -1; }
+        }
+
+        private static bool IsFakeSuffix(string suffix)
+            => suffix == FakeYesSuffix || suffix == FakeYesSchemerSuffix || suffix == FakeNoSuffix;
+
+        private static bool IsCommandScenario(string asset, int commandNo)
+        {
+            if (commandNo < 0) return false;
+            string name = Path.GetFileNameWithoutExtension(asset.Replace('\\', '/'));
+            return string.Equals(name, "a_" + commandNo, StringComparison.OrdinalIgnoreCase);
         }
 
         // special function for scenarios like "no" (NO answer in YesNoJudgeManager),
@@ -158,8 +206,12 @@ namespace SVS_ADVScenarioSwapper
             // and keep the base.
             if (asset.StartsWith("no_", StringComparison.OrdinalIgnoreCase)
                 || asset.StartsWith("n_", StringComparison.OrdinalIgnoreCase))
-                return string.Equals(asset, "no_0", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(asset, "n_0", StringComparison.OrdinalIgnoreCase);
+            {
+                string raw = asset.Substring(asset.IndexOf('_') + 1);
+                int dot = raw.IndexOf('.');
+                if (dot >= 0) raw = raw.Substring(0, dot);
+                return int.TryParse(raw, out int replyNo) && replyNo == 0;
+            }
 
             if (string.Equals(asset, "no", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(asset, "n", StringComparison.OrdinalIgnoreCase))
@@ -175,20 +227,24 @@ namespace SVS_ADVScenarioSwapper
             if (stem.EndsWith("ln", StringComparison.OrdinalIgnoreCase))
                 return true; // numbered scenario line
             if (stem.EndsWith("no", StringComparison.OrdinalIgnoreCase)
-                || stem.EndsWith("n", StringComparison.OrdinalIgnoreCase))
-                return number == "0";
+                && stem.Length > 2 && char.IsDigit(stem[stem.Length - 3]))
+                return int.TryParse(number, out int noReply) && noReply == 0;
+            if (stem.EndsWith("n", StringComparison.OrdinalIgnoreCase)
+                && stem.Length > 1 && char.IsDigit(stem[stem.Length - 2]))
+                return int.TryParse(number, out int nReply) && nReply == 0;
             return true;
         }
 
-        private static List<string> BuildCandidates(SaveData.Actor heroine, string asset,
-            HashSet<string> variants)
+        private static List<string> BuildCandidates(SaveData.Actor? heroine, string asset,
+            HashSet<string> variants, out int? fakeMarkerCommandNo)
         {
             var list = new List<string>();
+            fakeMarkerCommandNo = null;
             int pcSex = PcSex();
 
             try
             {
-                var answer = heroine.gameParameter?.individuality?.answer;
+                var answer = heroine?.gameParameter?.individuality?.answer;
                 if (answer != null)
                 {
                     for (int i = 0; i < answer.Length; i++)
@@ -204,53 +260,59 @@ namespace SVS_ADVScenarioSwapper
                         if (Plugin.UseTraitSuffix != null && Plugin.UseTraitSuffix.Value)
                             AddIfExists(list, asset, "_trait" + id, variants);
                     }
-                    if (HasTrait(answer, TraitSingleminded) && InLoveWithSomeone(heroine))
+                    if (heroine != null && HasTrait(answer, TraitSingleminded) && InLoveWithSomeone(heroine))
                         AddIfExists(list, asset, SinglemindInLoveSuffix, variants);
                 }
             }
             catch { }
 
-            // MAHelpers marks a fake/forced answer for a specific NPC in
-            // FakeAnswer. A fake YES belongs to the YES/base branch, a forced
-            // NO to the no_0 branch; the marker is consumed only when this
-            // asset is on the matching branch and the variant really exists,
-            // so an unrelated asset cannot steal or lose it.
+            // A command-scoped marker survives MoreActions' later menu previews.
+            // It is consumed only after the selected fake suffix is applied.
             bool marked = false;
-            try
+            if (heroine != null)
             {
-                var answer = heroine.gameParameter?.individuality?.answer;
-                int npcIdx = heroine.charasGameParam.Index;
-                if (FakeAnswer.TryPeek(npcIdx, out bool fakeYes, out bool fakeNo))
+                try
                 {
-                    marked = true;
-                    bool noBranch = IsReplyAsset(asset, "no", "0");
-                    bool whatIsThatBranch = IsReplyAsset(asset, "n", "0");
-                    bool used = false;
-                    if (fakeYes && !noBranch && !whatIsThatBranch)
+                    var answer = heroine.gameParameter?.individuality?.answer;
+                    int npcIdx = NpcIdx(heroine);
+                    int commandNo = -1;
+                    try { commandNo = heroine.charasGameParam.commandNo; } catch { }
+                    if (FakeAnswer.TryPeek(npcIdx, commandNo, out bool fakeYes, out bool fakeNo,
+                        out int markerCommandNo))
                     {
-                        used |= AddIfExists(list, asset, FakeYesSuffix, variants);
-                        if (answer != null && HasTrait(answer, TraitSchemer))
-                            used |= AddIfExists(list, asset, FakeYesSchemerSuffix, variants);
+                        marked = true;
+                        fakeMarkerCommandNo = markerCommandNo;
+                        int judged = JudgeAnswer(heroine);
+                        bool noBranch = IsReplyAsset(asset, "no", "0");
+                        bool whatIsThatBranch = IsReplyAsset(asset, "n", "0");
+                        if (fakeYes && judged == 0 && IsCommandScenario(asset, markerCommandNo)
+                            && !noBranch && !whatIsThatBranch)
+                        {
+                            AddIfExists(list, asset, FakeYesSuffix, variants);
+                            if (answer != null && HasTrait(answer, TraitSchemer))
+                                AddIfExists(list, asset, FakeYesSchemerSuffix, variants);
+                        }
+                        if (fakeNo && judged == 1 && noBranch)
+                            AddIfExists(list, asset, FakeNoSuffix, variants);
                     }
-                    if (fakeNo && noBranch)
-                        used |= AddIfExists(list, asset, FakeNoSuffix, variants);
-                    if (used) FakeAnswer.Clear(npcIdx);
                 }
+                catch { }
             }
-            catch { }
 
-            // Experimental generic fake answers. Hardcoded judge cases keep
-            // their own marker and are never touched by the setting; this only
-            // adds a fake dialogue line for an NPC whose answer was not marked.
-            if (!marked && Plugin.AllowFakeAnswers != null && Plugin.AllowFakeAnswers.Value)
-                AddGenericFake(list, asset, variants);
+            // Experimental generic fake answers are answer-gated as well; an
+            // unrelated normal asset must not offer a fake-YES line.
+            if (!marked && heroine != null && Plugin.AllowFakeAnswers != null && Plugin.AllowFakeAnswers.Value)
+                AddGenericFake(list, heroine, asset, variants);
 
             // NPC block for sex-related scenarios. isFutanari only matters for
             // a female, and the specific _futa line replaces _female.
             int sex = -1;
-            try { sex = heroine.parameter.sex; } catch { }
             bool futa = false;
-            try { futa = heroine.parameter.isFutanari; } catch { }
+            if (heroine != null)
+            {
+                try { sex = heroine.parameter.sex; } catch { }
+                try { futa = heroine.parameter.isFutanari; } catch { }
+            }
 
             if (sex == 0) AddIfExists(list, asset, "_male", variants);
             else if (sex == 1 && futa) AddIfExists(list, asset, "_futa", variants);
@@ -264,8 +326,22 @@ namespace SVS_ADVScenarioSwapper
             else if (pcSex == 1) AddIfExists(list, asset, "_pcfemale", variants);
 
             // complex cases
-            if (BothLovers(heroine)) AddIfExists(list, asset, "_inlove", variants);
-            if (IsCheaterTowardsPc(heroine)) AddIfExists(list, asset, GuessCheatSuffix, variants);
+            if (heroine != null && BothLovers(heroine)) AddIfExists(list, asset, "_inlove", variants);
+            if (heroine != null && IsCheaterTowardsPc(heroine)) AddIfExists(list, asset, GuessCheatSuffix, variants);
+
+            // Mood-qualified forms are additional candidates, not replacements:
+            // chara_bmail100mood3_masochist.json, etc.
+            if (heroine != null)
+            {
+                int mood = CurrentMood(heroine);
+                if (mood >= 0)
+                {
+                    var baseCandidates = list.ToArray();
+                    string moodAsset = asset + "mood" + mood;
+                    foreach (var suffix in baseCandidates)
+                        AddIfExists(list, moodAsset, suffix, variants);
+                }
+            }
 
             return list;
         }
@@ -275,14 +351,13 @@ namespace SVS_ADVScenarioSwapper
         // a row; when the only unique variant just played, the default line is
         // preferred instead of repeating it, so unique lines stay ahead of it.
         // Returns null when the base scenario should play unchanged.
-        private static string? PickWeighted(string asset, List<string> candidates)
+        private static string? PickWeighted(string repeatKey, List<string> candidates)
         {
-            if (LastPick.TryGetValue(asset, out string? last))
+            if (LastPick.TryGetValue(repeatKey, out string? last))
             {
                 if (candidates.Count == 1)
                 {
                     if (candidates[0] != last) return Pick();
-                    LastPick.Remove(asset);
                     return null;
                 }
                 var withoutLast = candidates.FindAll(c => c != last);
@@ -291,7 +366,8 @@ namespace SVS_ADVScenarioSwapper
 
             return Pick();
 
-            // Weighted pick over the current candidates.
+            // Weighted pick over the current candidates. LastPick is committed
+            // by the caller only after ADVLoader accepts the flag.
             string Pick()
             {
                 int total = 0;
@@ -300,11 +376,9 @@ namespace SVS_ADVScenarioSwapper
                 foreach (var candidate in candidates)
                 {
                     roll -= WeightOf(candidate);
-                    if (roll < 0) { LastPick[asset] = candidate; return candidate; }
+                    if (roll < 0) return candidate;
                 }
-                string fallback = candidates[candidates.Count - 1];
-                LastPick[asset] = fallback;
-                return fallback;
+                return candidates[candidates.Count - 1];
             }
         }
 
@@ -341,6 +415,22 @@ namespace SVS_ADVScenarioSwapper
             catch { return false; }
         }
 
+        private static int JudgeAnswer(SaveData.Actor heroine)
+        {
+            try { return heroine.charasGameParam?.judgeAnswer ?? -1; }
+            catch { return -1; }
+        }
+
+        private static int CurrentMood(SaveData.Actor heroine)
+        {
+            try
+            {
+                var state = heroine.charasGameParam?.state;
+                return state == null ? -1 : (int)state.State;
+            }
+            catch { return -1; }
+        }
+
         private static int PcSex()
         {
             try { return SV.GameChara.Player?.parameter?.sex ?? -1; } catch { return -1; }
@@ -352,12 +442,21 @@ namespace SVS_ADVScenarioSwapper
         }
 
         // True for the generic reply branch (standalone no_0/n_0 or embedded
-        // ...no0/...n0). no_1+/n_1+ and ln line numbers are not replies.
+        // ...no0/...n0, including leading zeroes). no_1+/n_1+ and ln line
+        // numbers are not replies.
         private static bool IsReplyAsset(string asset, string stem, string number)
         {
+            if (!int.TryParse(number, out int wanted) || wanted != 0) return false;
             if (asset.StartsWith("no_", StringComparison.OrdinalIgnoreCase)
                 || asset.StartsWith("n_", StringComparison.OrdinalIgnoreCase))
-                return string.Equals(asset, stem + "_" + number, StringComparison.OrdinalIgnoreCase);
+            {
+                string prefix = stem + "_";
+                if (!asset.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+                string raw = asset.Substring(prefix.Length);
+                int dot = raw.IndexOf('.');
+                if (dot >= 0) raw = raw.Substring(0, dot);
+                return int.TryParse(raw, out int replyNo) && replyNo == 0;
+            }
 
             if (string.Equals(asset, "no", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(asset, "n", StringComparison.OrdinalIgnoreCase))
@@ -370,20 +469,23 @@ namespace SVS_ADVScenarioSwapper
             string assetStem = asset.Substring(0, digits);
             string assetNumber = asset.Substring(digits);
             if (assetStem.EndsWith("ln", StringComparison.OrdinalIgnoreCase)) return false;
-            return assetStem.EndsWith(stem, StringComparison.OrdinalIgnoreCase)
-                && assetNumber == number;
+            if (!assetStem.EndsWith(stem, StringComparison.OrdinalIgnoreCase)) return false;
+            int prefixLength = assetStem.Length - stem.Length;
+            if (prefixLength < 1 || !char.IsDigit(assetStem[prefixLength - 1])) return false;
+            return int.TryParse(assetNumber, out int embeddedNo) && embeddedNo == 0;
         }
 
         // Experimental option: the answer itself stays vanilla; only the
         // matching fake dialogue variant is offered, so no action effect is
         // altered. Hardcoded judge markers bypass this (see BuildCandidates).
-        private static void AddGenericFake(List<string> list, string asset,
-            HashSet<string> variants)
+        private static void AddGenericFake(List<string> list, SaveData.Actor heroine,
+            string asset, HashSet<string> variants)
         {
+            int judged = JudgeAnswer(heroine);
             if (UnityEngine.Random.Range(0, 100) >= GenericFakeChance) return;
-            if (IsReplyAsset(asset, "no", "0"))
+            if (judged == 1 && IsReplyAsset(asset, "no", "0"))
                 AddIfExists(list, asset, FakeNoSuffix, variants);
-            else if (!IsReplyAsset(asset, "n", "0"))
+            else if (judged == 0 && !IsReplyAsset(asset, "n", "0"))
                 AddIfExists(list, asset, FakeYesSuffix, variants);
         }
 
@@ -399,7 +501,7 @@ namespace SVS_ADVScenarioSwapper
         // Mirrors ADVLoader.SideLoadADV: the scenario type selects the root,
         // Chara uses the heroine's own personality folders, and only the first
         // folder containing asset*.json is consulted (ADVLoader breaks there).
-        private static HashSet<string>? ExistingVariants(SaveData.Actor heroine, string bundle,
+        private static HashSet<string>? ExistingVariants(SaveData.Actor? heroine, string bundle,
             string asset)
         {
             try
@@ -418,6 +520,7 @@ namespace SVS_ADVScenarioSwapper
                 string[] dirs;
                 if (key == "chara")
                 {
+                    if (heroine == null) return null;
                     int personality;
                     try { personality = heroine.personality; } catch { return null; }
                     if (personality < 0) return null;
@@ -477,12 +580,38 @@ namespace SVS_ADVScenarioSwapper
             try
             {
                 var manager = ADVManager.Instance;
-                if (manager == null) return null;
-                var scene = manager.gameObject.GetComponentInChildren<ADVScene>();
-                if (scene == null) return null;
-                return scene._scenario?.CurrentHeroine;
+                if (manager != null)
+                {
+                    var scene = manager.gameObject.GetComponentInChildren<ADVScene>();
+                    if (scene != null && scene._scenario?.CurrentHeroine != null)
+                        return scene._scenario.CurrentHeroine;
+                }
             }
-            catch { return null; }
+            catch { }
+
+            // LowCharaADV.Load is static and has no scenario instance. Its
+            // active talk still carries the NPC whose Chara folder is in use.
+            try
+            {
+                int pcIdx = SV.GameChara.Player?.charasGameParam?.Index ?? -1;
+                SaveData.Actor? fallback = null;
+                var tasks = Manager.TalkManager.Instance?.tasks;
+                if (tasks == null) return null;
+                foreach (var task in tasks)
+                {
+                    if (task?.charas == null) continue;
+                    for (int i = 0; i < task.charas.Count && i < 2; i++)
+                    {
+                        var ai = task.charas[i];
+                        if (ai == null) continue;
+                        int idx = ai.charaData?.charasGameParam?.Index ?? -1;
+                        if (idx >= 0 && idx != pcIdx) fallback = ai.charaData;
+                    }
+                }
+                return fallback;
+            }
+            catch { }
+            return null;
         }
 
         private static bool ResolveAdvLoader()
@@ -497,7 +626,15 @@ namespace SVS_ADVScenarioSwapper
                     _getAssetType = type.GetMethod("GetAssetType",
                         BindingFlags.Public | BindingFlags.Static, null,
                         new[] { typeof(string), typeof(string) }, null);
-                    if (_getAssetType == null) continue;
+                    if (_getAssetType == null)
+                    {
+                        if (!_resolveWarned)
+                        {
+                            _resolveWarned = true;
+                            Plugin.Log.LogWarning("[Swap] ADVLoader.GetAssetType was not found; scenario swapping is disabled.");
+                        }
+                        continue;
+                    }
                     var param = assembly.GetType("SVS_ADVLoader.ADVLoaderParam", false);
                     _getFolders = param?.GetMethod("GetADVFolders",
                         BindingFlags.Public | BindingFlags.Static, null,
@@ -514,11 +651,27 @@ namespace SVS_ADVScenarioSwapper
             try
             {
                 var method = ResolveSetFlag();
-                if (method == null) return false;
+                if (method == null)
+                {
+                    if (!_flagWarned)
+                    {
+                        _flagWarned = true;
+                        Plugin.Log.LogWarning("[Swap] ADVLoader.SetADVFlag was not found; scenario swapping is disabled.");
+                    }
+                    return false;
+                }
                 method.Invoke(null, new object[] { flag, on });
                 return true;
             }
-            catch { return false; }
+            catch
+            {
+                if (!_flagWarned)
+                {
+                    _flagWarned = true;
+                    Plugin.Log.LogWarning($"[Swap] ADVLoader.SetADVFlag failed for '{flag}'; scenario swapping is disabled.");
+                }
+                return false;
+            }
         }
 
         private static MethodInfo? ResolveSetFlag()
@@ -540,11 +693,11 @@ namespace SVS_ADVScenarioSwapper
             return _setFlag;
         }
 
-        private static string TraitIds(SaveData.Actor heroine)
+        private static string TraitIds(SaveData.Actor? heroine)
         {
             try
             {
-                var answer = heroine.gameParameter?.individuality?.answer;
+                var answer = heroine?.gameParameter?.individuality?.answer;
                 if (answer == null) return "traits=?";
                 var ids = new List<string>();
                 for (int i = 0; i < answer.Length; i++)

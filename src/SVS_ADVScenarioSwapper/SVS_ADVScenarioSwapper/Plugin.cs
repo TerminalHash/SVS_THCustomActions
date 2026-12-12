@@ -51,8 +51,8 @@ namespace SVS_ADVScenarioSwapper
 
         public override bool Unload()
         {
-            Hooks.Unpatch();
-            return true;
+            ScenarioSwap.ResetState();
+            return Hooks.Unpatch();
         }
 
         internal static void Info(string msg)

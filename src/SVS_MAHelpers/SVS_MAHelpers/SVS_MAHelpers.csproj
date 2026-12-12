@@ -3,7 +3,6 @@
 		<TargetFramework>net6.0</TargetFramework>
 		<OutputType>Library</OutputType>
 		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-		<AllowUnsafeBlocks>True</AllowUnsafeBlocks>
 		<Nullable>enable</Nullable>
 		<LangVersion>latest</LangVersion>
 		<RootNamespace>SVS_MAHelpers</RootNamespace>
@@ -12,7 +11,7 @@
 	<ItemGroup>
 		<PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.784" />
 		<PackageReference Include="UnityEngine.Modules" Version="6000.6.0-alpha.5" />
-		<PackageReference Include="IllusionLibs.SamabakeScramble.AllPackages" Version="*" />
-		<PackageReference Include="IllusionLibs.SamabakeScramble.AstarPathfindingProject" Version="*" />
+		<PackageReference Include="IllusionLibs.SamabakeScramble.AllPackages" Version="2025.10.8.2" />
+		<PackageReference Include="IllusionLibs.SamabakeScramble.AstarPathfindingProject" Version="2025.10.8" />
 	</ItemGroup>
 </Project>

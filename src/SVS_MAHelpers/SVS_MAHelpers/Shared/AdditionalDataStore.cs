@@ -17,7 +17,7 @@ namespace SVS_MAHelpers
     /// missing plugin from rescanning the assembly list on every query.
     /// </para>
     /// </summary>
-    internal static class AdditionalDataStore
+    public static class AdditionalDataStore
     {
         // BepInEx GUID of SVS_AdditionalSaveData (verified in the shipped DLL).
         internal const string PluginGuid = "DS27.SVS.AdditionalData";
@@ -32,9 +32,9 @@ namespace SVS_MAHelpers
         private static object? _stringType;
         private static DateTime _retryUtc;
 
-        internal static bool Available => Resolve() != null;
+        public static bool Available => Resolve() != null;
 
-        internal static bool TrySetString(string category, string key, string value)
+        public static bool TrySetString(string category, string key, string value)
         {
             if (Resolve() == null || _add == null) return false;
             try
@@ -45,29 +45,48 @@ namespace SVS_MAHelpers
             catch { return false; }
         }
 
-        internal static string GetString(string category, string key)
-        {
-            if (Resolve() == null || _get == null) return "";
-            try { return _get.Invoke(null, new object?[] { category, key }) as string ?? ""; }
-            catch { return ""; }
-        }
+        public static string GetString(string category, string key)
+            => TryGetString(category, key, out string value) ? value : "";
 
-        internal static void RemoveValue(string category, string key)
+        public static bool TryGetString(string category, string key, out string value)
         {
-            if (Resolve() == null || _remove == null) return;
-            try { _remove.Invoke(null, new object?[] { category, key, _stringType }); }
-            catch { }
-        }
-
-        internal static List<string> GetKeys(string category)
-        {
-            if (Resolve() == null || _keys == null) return new List<string>();
+            value = "";
+            if (Resolve() == null || _get == null) return false;
             try
             {
-                return _keys.Invoke(null, new object?[] { category, _stringType })
-                    as List<string> ?? new List<string>();
+                value = _get.Invoke(null, new object?[] { category, key }) as string ?? "";
+                return true;
             }
-            catch { return new List<string>(); }
+            catch { return false; }
+        }
+
+        public static void RemoveValue(string category, string key) => TryRemoveString(category, key);
+
+        public static bool TryRemoveString(string category, string key)
+        {
+            if (Resolve() == null || _remove == null) return false;
+            try
+            {
+                _remove.Invoke(null, new object?[] { category, key, _stringType });
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static List<string> GetKeys(string category)
+            => TryGetKeys(category, out var keys) ? keys : new List<string>();
+
+        public static bool TryGetKeys(string category, out List<string> keys)
+        {
+            keys = new List<string>();
+            if (Resolve() == null || _keys == null) return false;
+            try
+            {
+                keys = _keys.Invoke(null, new object?[] { category, _stringType })
+                    as List<string> ?? new List<string>();
+                return true;
+            }
+            catch { return false; }
         }
 
         private static Type? Resolve()

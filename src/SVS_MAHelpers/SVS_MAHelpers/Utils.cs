@@ -9,10 +9,10 @@ namespace SVS_MAHelpers
     /// Small shared reads that do not belong to one action. Best-effort:
     /// unreadable state yields a sentinel instead of throwing.
     /// </summary>
-    internal static class Utils
+    public static class Utils
     {
         /// <summary>Current save day, or -1 when unreadable.</summary>
-        internal static int TryReadDay()
+        public static int TryReadDay()
         {
             try
             {
@@ -28,7 +28,7 @@ namespace SVS_MAHelpers
         /// enum values (e.g. <c>RoomMorning_SimMorning</c>) contain '_' and are
         /// not stable periods; callers must skip them.
         /// </summary>
-        internal static string TryReadPeriodLabel()
+        public static string TryReadPeriodLabel()
         {
             try
             {
@@ -46,32 +46,39 @@ namespace SVS_MAHelpers
 
         /// <summary>
         /// charasGameParam.Index off a SaveData.Actor (or anything exposing it),
-        /// resolved reflectively once and cached.
+        /// resolved reflectively once and cached. Returns -1 when unreadable.
         /// </summary>
-        internal static int ReadActorIndex(object actorObj)
+        public static int ReadActorIndex(object? actorObj)
         {
-            var t = actorObj.GetType();
-            var pp = _paramProp;
-            if (pp == null || pp.DeclaringType == null || !pp.DeclaringType.IsAssignableFrom(t))
+            try
             {
-                pp = t.GetProperty("charasGameParam");
-                if (pp == null) throw new MissingMemberException("charasGameParam");
-                _paramProp = pp;
+                if (actorObj == null) return -1;
+                var t = actorObj.GetType();
+                var pp = _paramProp;
+                if (pp == null || pp.DeclaringType == null || !pp.DeclaringType.IsAssignableFrom(t))
+                {
+                    pp = t.GetProperty("charasGameParam");
+                    if (pp == null) return -1;
+                    _paramProp = pp;
+                }
+                object? param = pp.GetValue(actorObj, null);
+                if (param == null) return -1;
+                var ip = _indexProp;
+                if (ip == null || ip.DeclaringType == null || !ip.DeclaringType.IsAssignableFrom(param.GetType()))
+                {
+                    ip = param.GetType().GetProperty("Index");
+                    if (ip == null) return -1;
+                    _indexProp = ip;
+                }
+                object? rawIndex = ip.GetValue(param, null);
+                if (rawIndex == null) return -1;
+                return Convert.ToInt32(rawIndex);
             }
-            object? param = pp.GetValue(actorObj, null);
-            if (param == null) throw new NullReferenceException("charasGameParam");
-            var ip = _indexProp;
-            if (ip == null || ip.DeclaringType == null || !ip.DeclaringType.IsAssignableFrom(param.GetType()))
-            {
-                ip = param.GetType().GetProperty("Index");
-                if (ip == null) throw new MissingMemberException("Index");
-                _indexProp = ip;
-            }
-            return Convert.ToInt32(ip.GetValue(param, null));
+            catch { return -1; }
         }
 
         /// <summary>True when the NPC shares any live TalkManager task with the PC.</summary>
-        internal static bool SharesActiveTalkWith(AI npcAI, int pcIdx)
+        public static bool SharesActiveTalkWith(AI npcAI, int pcIdx)
         {
             try
             {

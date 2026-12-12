@@ -1,27 +1,22 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ADV;
+using Cysharp.Threading.Tasks;
 using HarmonyLib;
 using SV.Chara;
 using SV.CharaSelectScene;
 using SV.Talk;
-using SVS_MAHelpers.Actions.Clothing;
-using SVS_MAHelpers.Actions.IgnoreMe;
-using SVS_MAHelpers.Actions.MoveAway;
-using SVS_MAHelpers.Actions.StopHarassing;
-using SVS_ADVScenarioSwapper;
 
 namespace SVS_MAHelpers
 {
     /// <summary>
-    /// Harmony entry point: one explicit patch per game method, nothing patched
-    /// twice. Talk hooks live on the <see cref="TalkTaskBase"/> virtuals, which
-    /// every derived task reaches. The picker is read-only (CloseParameter).
-    /// Custom asks bind on the <c>a_NNN</c> scenario load and die when another
-    /// talk takes over their PC/NPC. Day rollover uses the room-shift hook with
-    /// the <c>saveData.Day</c> tick as fallback; the 507 period uses the
-    /// <c>SimulationManager.Mode</c> watch in the tick.
+    /// Harmony entry point for the shared trigger plumbing: one explicit patch
+    /// per game method, nothing patched twice. Talk hooks live on the
+    /// <see cref="TalkTaskBase"/> virtuals, which every derived task reaches.
+    /// The picker is read-only (CloseParameter). Action-specific patches live
+    /// in the action plugin.
     /// </summary>
     internal static class Hooks
     {
@@ -30,34 +25,81 @@ namespace SVS_MAHelpers
         internal static void PatchAll()
         {
             if (_harmony != null) return;
-            _harmony = Harmony.CreateAndPatchAll(typeof(Hooks), Plugin.GUID);
-            Plugin.Info("[Hooks] Harmony patches installed.");
+            var harmony = new Harmony(Plugin.GUID);
+            try
+            {
+                // PatchAll(Type) allows a class with only method-level
+                // [HarmonyPatch] attributes; CreateClassProcessor(Type) requires
+                // a class-level one and silently patches nothing without it.
+                harmony.PatchAll(typeof(Hooks));
+                _harmony = harmony;
+                Plugin.Info($"[Hooks] Harmony patches installed ({harmony.GetPatchedMethods().Count()} methods).");
+            }
+            catch
+            {
+                try { harmony.UnpatchSelf(); } catch { }
+                throw;
+            }
         }
 
-        internal static void Unpatch()
+        internal static bool Unpatch()
         {
-            try { _harmony?.UnpatchSelf(); } catch { }
-            _harmony = null;
+            if (_harmony == null) return true;
+            try
+            {
+                _harmony.UnpatchSelf();
+                _harmony = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"[Hooks] Unpatch failed: {ex.Message}");
+                return false;
+            }
         }
 
         // ------------------------------------------------------------------ talk
 
-        // Records where each participant is when the talk starts (MoveAway
-        // destination) and runs the debug-only IgnoreMe talk-start retract.
+        // Drops a pending ask whose dialogue this new talk took over, then runs
+        // the registered talk-start handlers.
         // Patch on the base method covers every task whose Start calls it.
         [HarmonyPostfix]
         [HarmonyPatch(typeof(TalkTaskBase), nameof(TalkTaskBase.Start))]
         private static void TalkStartPostfix(TalkTaskBase __instance)
         {
+            HandleTalkStart(__instance);
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(TalkTaskNPCTalkTaskEveryOne), nameof(TalkTaskNPCTalkTaskEveryOne.Start))]
+        private static void NpcEveryOneStartPostfix(TalkTaskNPCTalkTaskEveryOne __instance)
+        {
+            HandleTalkStart(__instance);
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(TalkTaskPCActiveEveryOne), nameof(TalkTaskPCActiveEveryOne.Start))]
+        private static void PcActiveEveryOneStartPostfix(TalkTaskPCActiveEveryOne __instance)
+        {
+            HandleTalkStart(__instance);
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(TalkTaskPCPassiveEveryOne), nameof(TalkTaskPCPassiveEveryOne.Start))]
+        private static void PcPassiveEveryOneStartPostfix(TalkTaskPCPassiveEveryOne __instance)
+        {
+            HandleTalkStart(__instance);
+        }
+
+        private static void HandleTalkStart(TalkTaskBase __instance)
+        {
             try
             {
                 // Drop a pending ask whose dialogue this new talk took over
-                // before any talk-start bookkeeping runs.
-                TriggerService.OnTalkStart(__instance);
-                var participants = SnapshotParticipants(__instance, keepNulls: false);
-                if (participants.Count == 0) return;
-                MoveAwayService.NoteTalkStart(participants);
-                IgnoreService.ClearPairOnTalkStart(participants);
+                // before any talk-start bookkeeping runs, then run the
+                // registered per-action talk-start handlers.
+                var participants = SnapshotParticipants(__instance, keepNulls: true);
+                TriggerService.OnTalkStart(__instance, participants);
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Talk start failed: {ex.Message}"); }
         }
@@ -97,9 +139,24 @@ namespace SVS_MAHelpers
         [HarmonyPatch(typeof(TalkTaskBase), nameof(TalkTaskBase.End))]
         private static void TalkEndPostfix(TalkTaskBase __instance, TalkEndState? __state)
         {
-            if (__state == null || __state.Charas.Count == 0) return;
+            if (__state == null) return;
             try { TriggerService.DispatchTalkEnd(__state.ActionNo, __state.Charas, __instance); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Talk end dispatch failed: {ex.Message}"); }
+        }
+
+        // PC-active custom actions with no vanilla AfterAction arm can replace
+        // the wrapper's completed UniTask. PCActiveTalkTask.ActionBody then waits
+        // for the registered flow before its normal tail/End.
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(PCActiveTalkTask), nameof(PCActiveTalkTask.AfterAction))]
+        private static void AfterActionPostfix(PCActiveTalkTask __instance, ref UniTask __result)
+        {
+            try
+            {
+                if (TriggerService.OnAfterAction(__instance, out var replacement) && replacement != null)
+                    __result = replacement;
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] AfterAction dispatch failed: {ex.Message}"); }
         }
 
         // Slot order is preserved (nulls kept): slots 0-1 carry the dialogue pair.
@@ -154,22 +211,6 @@ namespace SVS_MAHelpers
         [HarmonyPatch(typeof(SV.SimulationScene), nameof(SV.SimulationScene.Update))]
         private static void SimulationUpdatePostfix() => TriggerService.Pump();
 
-        // ------------------------------------------------------------- clothing
-
-        // The only time-shift starter we need: entering the room is the day
-        // rollover, so every clothing take ends there (506/509 day scope and
-        // 507, whose period also ended). It runs before the async transition
-        // starts, while the stripped AIs are still reachable; the
-        // saveData.Day tick in ClothingService is the fallback for paths that
-        // skip this starter. No other shift starter changes cloth state.
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(SV.SimulationButtonAction), nameof(SV.SimulationButtonAction.ShiftFromSimNightToRoomMorning))]
-        private static void RoomTransitionPostfix()
-        {
-            try { ClothingService.OnDayChanged("Room transition"); }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Room transition failed: {ex.Message}"); }
-        }
-
         // --------------------------------------------------------------- picker
 
         // Read-only picker tap. CloseParameter.Actor is the picked actor, or
@@ -185,6 +226,7 @@ namespace SVS_MAHelpers
                 var actor = parameter?.Actor;
                 if (actor == null)
                 {
+                    TriggerService.SetPick(null);
                     Plugin.Info("[Picker] Closed WITHOUT selection (cancelled?).");
                     return;
                 }
@@ -196,93 +238,6 @@ namespace SVS_MAHelpers
                 }
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[Picker] Capture failed: {ex.Message}"); }
-        }
-
-        // -------------------------------------------------------------- clothing
-
-        // HighPoly doubles are re-dressed at load; strip them after the game's
-        // own reset, before the ADV opens.
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(TalkTaskBase), nameof(TalkTaskBase.LoadHighPoly))]
-        private static void LoadHighPolyPostfix(AI? _ai, Manager.TalkManager.TaskCharaInfo? _info)
-        {
-            try { ClothingService.StripDouble(_ai, _info); }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] LoadHighPoly hook failed: {ex.Message}"); }
-        }
-
-        // Task redress counter (notably the post-H restore).
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(TalkTaskBase), nameof(TalkTaskBase.SetClothesStateAll))]
-        private static void SetClothesStateAllPostfix(TalkTaskBase __instance)
-        {
-            try
-            {
-                if (__instance.charas is System.Collections.IEnumerable charas)
-                    ClothingService.RestripTaskCharas(charas);
-            }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] SetClothesStateAll hook failed: {ex.Message}"); }
-        }
-
-        // Force answers: the answer judge is the only place that decides
-        // YES/NO/難聴. EachJudgment calls every answer table in turn; only the
-        // table that owns this commandID returns true, so this runs at most
-        // once per judgment and never for unrelated commands. 505 runs its own
-        // trait judge; 506/509 force NO when the pair is held today; 510 forces
-        // 難聴 when it is not; 507 (full strip) is left alone. Priority 400 keeps
-        // the 505 edit after CustomLogic (800) and before CGB (300).
-        [HarmonyPriority(400)]
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(SV.BaseAnswer), nameof(SV.BaseAnswer.Judge))]
-        private static void AnswerJudgePostfix(
-            SV.YesNoJudgeManager.AnswerInfo _ansInfo,
-            SV.YesNoJudgeManager.YesNoInfo _ynInfo,
-            int _commandID,
-            bool __result)
-        {
-            // EachJudgment stops at the table that owns the command, so the
-            // true call is the current judge. Resetting before the gate also
-            // drops a stale marker from an earlier judgment.
-            FakeAnswer.Reset();
-            if (!__result) return;
-            try { HarassService.AdjustJudge(_commandID, _ansInfo, _ynInfo); }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Harass judge hook failed: {ex.Message}"); }
-            try { ClothingService.AdjustJudge(_commandID, _ansInfo, _ynInfo); }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Answer judge hook failed: {ex.Message}"); }
-        }
-
-        // ------------------------------------------------------- ignore backstop
-
-        // Both ThinkingManager interpersonal target pickers return the chosen
-        // target's index, or -1 for none. A recorded NPC's PC pick is rewritten
-        // to -1 ("no target") so the NPC never acquires the PC.
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(SV.ThinkingManager), nameof(SV.ThinkingManager.InterpersonalCommandSelectionTarget))]
-        private static void PickTargetPostfix(SaveData.Actor _actor, int _commandID, ref int __result)
-            => PickBackstop(_actor, _commandID, ref __result);
-
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(SV.ThinkingManager), nameof(SV.ThinkingManager.InterpersonalCommandSelectionTargetReaction))]
-        private static void PickReactionPostfix(SaveData.Actor _actor, int _commandID, ref int __result)
-            => PickBackstop(_actor, _commandID, ref __result);
-
-        private static void PickBackstop(object? actorObj, object? commandObj, ref int resultIdx)
-        {
-            try
-            {
-                if (resultIdx < 0) return;
-                IgnoreService.RewritePick(actorObj, commandObj, ref resultIdx);
-            }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Pick backstop failed: {ex.Message}"); }
-        }
-
-        // ------------------------------------------------------------- map links
-
-        [HarmonyPostfix]
-        [HarmonyPatch(typeof(Pathfinding.NodeLink2), nameof(Pathfinding.NodeLink2.OnEnable))]
-        private static void LinkEnablePostfix(Pathfinding.NodeLink2 __instance)
-        {
-            try { MoveAwayService.RegisterLink(__instance); }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Link registry failed: {ex.Message}"); }
         }
     }
 }

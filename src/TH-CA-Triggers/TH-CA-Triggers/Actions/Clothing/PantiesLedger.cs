@@ -1,8 +1,9 @@
 #nullable enable
+using SVS_MAHelpers;
 using System;
 using System.Collections.Generic;
 
-namespace SVS_MAHelpers.Actions.Clothing
+namespace SVS_TH_CA_Triggers.Actions.Clothing
 {
     /// <summary>
     /// Plugin-owned stolen-panties ledger. Persisted through SVS_AdditionalSaveData

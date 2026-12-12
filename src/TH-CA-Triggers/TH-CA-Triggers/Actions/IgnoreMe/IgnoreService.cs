@@ -1,10 +1,11 @@
 #nullable enable
+using SVS_MAHelpers;
 using System;
 using System.Collections.Generic;
 using SV.Chara;
 using static SVS_MAHelpers.CharaUtil;
 
-namespace SVS_MAHelpers.Actions.IgnoreMe
+namespace SVS_TH_CA_Triggers.Actions.IgnoreMe
 {
     /// <summary>
     /// "Ignore me" (action 504): after the ask talk ends with YES, the asked

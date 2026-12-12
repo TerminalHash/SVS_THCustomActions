@@ -9,10 +9,10 @@ namespace SVS_MAHelpers
     /// Shared character/talk read helpers. Best-effort throughout: unreadable
     /// state yields a sentinel (-1/false/"?"/null), never a throw.
     /// </summary>
-    internal static class CharaUtil
+    public static class CharaUtil
     {
         /// <summary>Live roster AI by param index, or null.</summary>
-        internal static AI? FindAI(int idx)
+        public static AI? FindAI(int idx)
         {
             try
             {
@@ -23,7 +23,7 @@ namespace SVS_MAHelpers
         }
 
         /// <summary>Param index of a live AI, or -1.</summary>
-        internal static int IdxOf(AI? ai)
+        public static int IdxOf(AI? ai)
         {
             try
             {
@@ -34,7 +34,7 @@ namespace SVS_MAHelpers
         }
 
         /// <summary>True when the AI is the PC.</summary>
-        internal static bool IsPc(AI? ai)
+        public static bool IsPc(AI? ai)
         {
             try
             {
@@ -45,14 +45,35 @@ namespace SVS_MAHelpers
         }
 
         /// <summary>Param index of the live PC, or -1.</summary>
-        internal static int PcIndex()
+        public static int PcIndex()
         {
             try { return SV.GameChara.Player.charasGameParam.Index; }
             catch { return -1; }
         }
 
+        /// <summary>Asked NPC's judge answer from slots 0-1, or -1 when unreadable.</summary>
+        public static int PairJudgeAnswer(List<AI>? participants)
+        {
+            try
+            {
+                if (participants == null || participants.Count == 0) return -1;
+                bool hasPc = false;
+                for (int i = 0; i < participants.Count && i < 2; i++)
+                    if (IsPc(participants[i])) { hasPc = true; break; }
+                if (!hasPc) return -1;
+                for (int i = 0; i < participants.Count && i < 2; i++)
+                {
+                    var ai = participants[i];
+                    if (ai == null || IsPc(ai)) continue;
+                    return ai.charaData?.charasGameParam?.judgeAnswer ?? -1;
+                }
+            }
+            catch { }
+            return -1;
+        }
+
         /// <summary>Full name of a live AI ("null"/"?" when unreadable).</summary>
-        internal static string NameOf(AI? ai)
+        public static string NameOf(AI? ai)
         {
             try
             {
@@ -63,7 +84,7 @@ namespace SVS_MAHelpers
         }
 
         /// <summary>One-line [name idx= pc=] dump of a participant snapshot.</summary>
-        internal static string DescribeAll(List<AI>? list)
+        public static string DescribeAll(List<AI>? list)
         {
             if (list == null) return "unknown";
             var parts = new List<string>();
@@ -81,13 +102,14 @@ namespace SVS_MAHelpers
 
         /// <summary>
         /// Live talk tasks captured while a custom scenario loads, plus each
-        /// task's ordered slot-0/1 pair. An ask binds to this exact set: a later
-        /// Talk End only matches when it is one of these task instances or has
-        /// the same ordered pair.
+        /// task's native pointer. An ask binds to this exact set: a later Talk
+        /// End only matches when it is one of these task instances or the same
+        /// native task behind another wrapper.
         /// </summary>
         internal sealed class TalkIdentity
         {
             public readonly List<SV.Talk.TalkTaskBase> Tasks = new();
+            public readonly List<IntPtr> Pointers = new();
             public readonly List<(int A, int B)> Pairs = new();
         }
 
@@ -125,6 +147,7 @@ namespace SVS_MAHelpers
                 snap.Tasks.Add(owner);
                 var pair = OrderedPair(owner);
                 if (pair.HasValue) snap.Pairs.Add(pair.Value);
+                try { if (owner.Pointer != IntPtr.Zero) snap.Pointers.Add(owner.Pointer); } catch { }
                 return snap;
             }
             catch { return null; }
@@ -156,8 +179,8 @@ namespace SVS_MAHelpers
             try
             {
                 var charas = task?.charas;
-                if (charas == null || charas.Count < 2 || idx < 0) return false;
-                for (int i = 0; i < 2; i++)
+                if (charas == null || charas.Count < 1 || idx < 0) return false;
+                for (int i = 0; i < charas.Count && i < 2; i++)
                 {
                     var ai = charas[i];
                     if (ai != null && IdxOf(ai) == idx) return true;
@@ -167,8 +190,12 @@ namespace SVS_MAHelpers
             catch { return false; }
         }
 
-        /// <summary>True when slots 0-1 contain exactly the given PC and NPC indices.</summary>
-        internal static bool TaskHasPair(SV.Talk.TalkTaskBase? task, int pcIdx, int npcIdx)
+        /// <summary>
+        /// True when the task's slot pair is exactly (pcIdx, npcIdx) in either
+        /// order. Used by the massage bridge to confirm its captured pair owns
+        /// a live talk before redirecting the post-H result.
+        /// </summary>
+        public static bool TaskHasPair(SV.Talk.TalkTaskBase? task, int pcIdx, int npcIdx)
         {
             try
             {
@@ -234,7 +261,7 @@ namespace SVS_MAHelpers
         /// Resolves a scenario-slot Actor to its live AI. Live reference first,
         /// then shared param index, then roster match by index key and name.
         /// </summary>
-        internal static AI? ActorToAI(SaveData.Actor? actor)
+        public static AI? ActorToAI(SaveData.Actor? actor)
         {
             try
             {
@@ -262,33 +289,18 @@ namespace SVS_MAHelpers
                     }
                     catch { }
                 }
-                // Scenario slots may hold actor copies: match the live roster
-                // (index first, then name).
+                // Scenario slots may hold actor copies with a readable index.
                 try
                 {
-                    string nm = actor.charFile?.Parameter?.fullname ?? "";
                     var charas = Manager.Game.Charas;
-                    if (charas != null)
+                    if (charas != null && idx >= 0)
                     {
                         foreach (var kv in charas)
                         {
                             try
                             {
-                                if (kv.Value == null) continue;
-                                var ai = SV.GameChara.FindCharaAI(kv.Value);
-                                if (ai == null) continue;
-                                if (idx >= 0 && kv.Key == idx) return ai;
-                                if (!string.IsNullOrEmpty(nm))
-                                {
-                                    string ln = ai.charaData?.charFile?.Parameter?.fullname ?? "";
-                                    if (string.Equals(ln, nm, StringComparison.Ordinal))
-                                    {
-                                        // Duplicate fullnames would misresolve here;
-                                        // log the fallback so a wrong pick is traceable.
-                                        Plugin.Info($"[Chara] ActorToAI name-fallback: '{nm}' -> idx={idx}.");
-                                        return ai;
-                                    }
-                                }
+                                if (kv.Key != idx || kv.Value == null) continue;
+                                return SV.GameChara.FindCharaAI(kv.Value);
                             }
                             catch { }
                         }

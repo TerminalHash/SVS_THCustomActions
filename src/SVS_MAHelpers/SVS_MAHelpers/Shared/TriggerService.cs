@@ -2,7 +2,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Cysharp.Threading.Tasks;
 using SV.Chara;
+using SV.Talk;
 
 namespace SVS_MAHelpers
 {
@@ -13,45 +15,192 @@ namespace SVS_MAHelpers
     /// task on the a_NNN scenario load. Callbacks run on the main thread on the
     /// first frame after Talk End, via SimulationScene.Update.
     /// </summary>
-    internal static class TriggerService
+    public static class TriggerService
     {
         private sealed class Registration
         {
             public int ActionNo;
             public string AdvName = "";
             public Action<List<AI>, string, AskState> Handler = (_, _, _) => { };
+            public Func<List<AI>, string, AskState, UniTask>? AfterActionHandler;
+            public Action<SaveData.Actor?>? OnScenarioLoad;
+            public Action? OnCancel;
             public readonly AskState Ask = new();
         }
 
         private static readonly List<Registration> _regs = new();
+        private static readonly List<Action<List<AI>>> _talkStarts = new();
         private static readonly List<Action> _mainThread = new();
         private static readonly List<Action> _ticks = new();
 
         /// <summary>
-        /// Registers a trigger. Handler receives the ending talk's participant
-        /// snapshot, a reason string ("action:NNN" or "adv:NAME") and this
-        /// action's own ask state.
+        /// Registers one action/ADV trigger. The handler runs on the main thread
+        /// after Talk End; copy <see cref="AskState.Pick"/> before returning,
+        /// because the ask is settled immediately after the handler completes.
+        /// Registering the same action/ADV pair twice throws.
+        /// <paramref name="onScenarioLoad"/> runs when this registration's a_NNN
+        /// loads (the heroine may be null). <paramref name="onCancel"/> runs when
+        /// the registration's pending ask is dropped by a talk-start hijack, a
+        /// matching refusal reply, <see cref="UnregisterTrigger"/>, or plugin
+        /// unload; it does not run after a normal fired/settled ask.
         /// </summary>
-        internal static void RegisterTrigger(int actionNo, string advName, Action<List<AI>, string, AskState> onTrigger)
+        public static void RegisterTrigger(
+            int actionNo,
+            string advName,
+            Action<List<AI>, string, AskState> onTrigger,
+            Action<SaveData.Actor?>? onScenarioLoad = null,
+            Action? onCancel = null)
         {
             if (onTrigger == null) throw new ArgumentNullException(nameof(onTrigger));
+            if (actionNo < 2) throw new ArgumentOutOfRangeException(nameof(actionNo));
             if (string.IsNullOrWhiteSpace(advName)) throw new ArgumentException("advName required", nameof(advName));
-            lock (_regs) _regs.Add(new Registration { ActionNo = actionNo, AdvName = advName.Trim(), Handler = onTrigger });
-            Plugin.Info($"[Trigger] Registered action={actionNo} adv='{advName}'.");
+            string normalized = advName.Trim();
+            lock (_regs)
+            {
+                if (_regs.Exists(r => r.ActionNo == actionNo
+                    && string.Equals(r.AdvName, normalized, StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException($"Trigger already registered: action={actionNo}, adv='{normalized}'.", nameof(advName));
+                if (_regs.Exists(r => string.Equals(r.AdvName, normalized, StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException($"ADV already registered: '{normalized}'.", nameof(advName));
+                _regs.Add(new Registration
+                {
+                    ActionNo = actionNo,
+                    AdvName = normalized,
+                    Handler = onTrigger,
+                    OnScenarioLoad = onScenarioLoad,
+                    OnCancel = onCancel,
+                });
+            }
+            Plugin.Info($"[Trigger] Registered action={actionNo} adv='{normalized}'.");
+        }
+
+        /// <summary>Removes every trigger registered for one action number.</summary>
+        public static void UnregisterTrigger(int actionNo)
+        {
+            List<Registration> removed;
+            lock (_regs)
+            {
+                removed = _regs.FindAll(r => r.ActionNo == actionNo);
+                _regs.RemoveAll(r => r.ActionNo == actionNo);
+            }
+            foreach (var r in removed) InvokeCancel(r);
+        }
+
+        /// <summary>
+        /// Registers a handler that receives the slot-order participant snapshot
+        /// (nulls kept, slots 0-1 carry the pair) on every talk start, after the
+        /// pending asks and their cancel callbacks have been processed.
+        /// </summary>
+        public static void RegisterTalkStart(Action<List<AI>> handler)
+        {
+            if (handler == null) return;
+            lock (_talkStarts)
+            {
+                if (!_talkStarts.Contains(handler)) _talkStarts.Add(handler);
+            }
+        }
+
+        /// <summary>Removes a previously registered talk-start handler.</summary>
+        public static void UnregisterTalkStart(Action<List<AI>> handler)
+        {
+            if (handler == null) return;
+            lock (_talkStarts) _talkStarts.Remove(handler);
+        }
+
+        /// <summary>
+        /// Registers a task-gated AfterAction handler for a PC-active custom
+        /// action. The returned UniTask replaces PCActiveTalkTask.AfterAction,
+        /// so the game's ActionBody waits for the action flow before End.
+        /// </summary>
+        public static void RegisterAfterActionTrigger(int actionNo, string advName, Func<List<AI>, string, AskState, UniTask> onAfterAction)
+        {
+            if (onAfterAction == null) throw new ArgumentNullException(nameof(onAfterAction));
+            if (actionNo < 2) throw new ArgumentOutOfRangeException(nameof(actionNo));
+            if (string.IsNullOrWhiteSpace(advName)) throw new ArgumentException("advName required", nameof(advName));
+            string normalized = advName.Trim();
+            lock (_regs)
+            {
+                if (_regs.Exists(r => r.ActionNo == actionNo
+                    && string.Equals(r.AdvName, normalized, StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException($"Trigger already registered: action={actionNo}, adv='{normalized}'.", nameof(advName));
+                if (_regs.Exists(r => string.Equals(r.AdvName, normalized, StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException($"ADV already registered: '{normalized}'.", nameof(advName));
+                _regs.Add(new Registration { ActionNo = actionNo, AdvName = normalized, AfterActionHandler = onAfterAction });
+            }
+            Plugin.Info($"[Trigger] Registered AfterAction action={actionNo} adv='{normalized}'.");
+        }
+
+        // Called by the PCActiveTalkTask.AfterAction postfix. A matching ask is
+        // consumed here, not at Talk End, and the replacement task keeps the
+        // game's ActionBody alive until the action flow completes.
+        internal static bool OnAfterAction(PCActiveTalkTask task, out UniTask? replacement)
+        {
+            replacement = null;
+            if (task == null) return false;
+            int commandNo = -1;
+            var snapshot = new List<AI>();
+            try
+            {
+                var charas = task.charas;
+                if (charas == null) return false;
+                foreach (var ai in charas)
+                {
+                    if (ai == null) continue;
+                    snapshot.Add(ai);
+                }
+                if (charas.Count > 0 && charas[0] != null)
+                    commandNo = charas[0].charaData.charasGameParam.commandNo;
+            }
+            catch { return false; }
+
+            List<Registration> regs;
+            lock (_regs) regs = new List<Registration>(_regs);
+            foreach (var r in regs)
+            {
+                if (r.ActionNo != commandNo || r.AfterActionHandler == null) continue;
+                if (!r.Ask.IsActive || !r.Ask.MatchesTalk(task)) continue;
+                if (!r.Ask.TryFire(true)) continue;
+                var view = r.Ask.Capture(out int generation);
+                view.Task = task;
+                try
+                {
+                    Plugin.Info($"[Trigger] AfterAction fired (action={r.ActionNo}, participants={snapshot.Count}).");
+                    replacement = r.AfterActionHandler(snapshot, "after-action:" + r.ActionNo, view);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log.LogWarning($"[Trigger] AfterAction handler failed (action={r.ActionNo}): {ex.Message}");
+                    replacement = null;
+                    return true;
+                }
+                finally { r.Ask.Settle(generation); }
+            }
+            return false;
         }
 
         /// <summary>Queues work for the next SimulationScene.Update (main thread).</summary>
-        internal static void RunOnMainThread(Action action)
+        public static void RunOnMainThread(Action action)
         {
             if (action == null) return;
             lock (_mainThread) _mainThread.Add(action);
         }
 
         /// <summary>Registers a per-frame callback, run by the shared Update pump.</summary>
-        internal static void RegisterTick(Action tick)
+        public static void RegisterTick(Action tick)
         {
             if (tick == null) return;
-            lock (_ticks) _ticks.Add(tick);
+            lock (_ticks)
+            {
+                if (!_ticks.Contains(tick)) _ticks.Add(tick);
+            }
+        }
+
+        /// <summary>Removes a previously registered per-frame callback.</summary>
+        public static void UnregisterTick(Action tick)
+        {
+            if (tick == null) return;
+            lock (_ticks) _ticks.Remove(tick);
         }
 
         /// <summary>
@@ -60,7 +209,7 @@ namespace SVS_MAHelpers
         /// index 1 (third wheels, interveners) and talks without the PC yield
         /// nothing.
         /// </summary>
-        internal static bool TryGetPairTargets(List<AI>? participants, out AI? pc, out List<AI> npcs)
+        public static bool TryGetPairTargets(List<AI>? participants, out AI? pc, out List<AI> npcs)
         {
             npcs = new List<AI>();
             pc = null;
@@ -125,6 +274,7 @@ namespace SVS_MAHelpers
             {
                 if (!IsTargetAdv(r.AdvName, asset)) continue;
                 int count = r.Ask.Begin(r.ActionNo, npcIdx);
+                InvokeScenarioLoad(r, heroine);
                 Plugin.Info($"[Trigger] Custom scenario '{asset}' started for action={r.ActionNo} with {(count < 0 ? "unknown" : count.ToString())} live talk task(s) (npc={npcIdx}).");
             }
         }
@@ -133,7 +283,8 @@ namespace SVS_MAHelpers
         // ask's NPC means the pending dialogue was interrupted by another NPC
         // (the only hijack mechanic), so its pending trigger flags are dropped
         // right here. Background chatter between unrelated NPCs cannot match.
-        internal static void OnTalkStart(SV.Talk.TalkTaskBase? task)
+        // Registered talk-start handlers run afterwards with the snapshot.
+        internal static void OnTalkStart(SV.Talk.TalkTaskBase? task, List<AI> participants)
         {
             if (task == null) return;
             List<Registration> regs;
@@ -143,9 +294,18 @@ namespace SVS_MAHelpers
                 try
                 {
                     if (!r.Ask.AbortIfTalkTookOver(task)) continue;
+                    InvokeCancel(r);
                     Plugin.Info($"[Trigger] Pending ask for action={r.ActionNo} aborted: the dialogue was taken over by another talk.");
                 }
                 catch (Exception ex) { Plugin.Log.LogWarning($"[Trigger] Talk-start cleanup failed: {ex.Message}"); }
+            }
+
+            List<Action<List<AI>>> handlers;
+            lock (_talkStarts) handlers = new List<Action<List<AI>>>(_talkStarts);
+            foreach (var handler in handlers)
+            {
+                try { handler(new List<AI>(participants)); }
+                catch (Exception ex) { Plugin.Log.LogWarning($"[Trigger] Talk-start handler failed: {ex.Message}"); }
             }
         }
 
@@ -153,7 +313,7 @@ namespace SVS_MAHelpers
         // the pending ask(s): generic 0 is only accepted when exactly one ask is
         // awaiting a reply (otherwise the attribution is ambiguous); an explicit
         // N only to the action with that id. Each AskState then only ever
-        // answers for its own action; there is no cross-action fallback.
+        // answers for its own action.
         internal static int NoteRefusal(int number)
         {
             SaveGeneration.Poll();
@@ -193,6 +353,7 @@ namespace SVS_MAHelpers
                 }
             }
             target.Ask.NoteRefusal();
+            InvokeCancel(target);
             Plugin.Info($"[Refusal] Reply scenario #{number} noted for action={target.ActionNo}.");
             return 1;
         }
@@ -273,7 +434,10 @@ namespace SVS_MAHelpers
                         Plugin.Info($"[Trigger] Fired (reason={reason}, participants={copy.Count}).");
                         RunOnMainThread(() => InvokeHandler(r, copy, reason, askView, generation));
                     }
-                    else Plugin.Info($"[Trigger] Custom ask kept active (action={r.ActionNo}): no targets in this talk.");
+                    else
+                    {
+                        Plugin.Info($"[Trigger] Custom ask kept active (action={r.ActionNo}): no targets in this talk.");
+                    }
                 }
                 catch (Exception ex) { Plugin.Log.LogWarning($"[Trigger] Dispatch failed: {ex.Message}"); }
             }
@@ -281,9 +445,44 @@ namespace SVS_MAHelpers
 
         private static void InvokeHandler(Registration r, List<AI> copy, string reason, AskState askView, int generation)
         {
+            lock (_regs)
+            {
+                if (!_regs.Contains(r)) return;
+            }
             try { r.Handler(copy, reason, askView); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[Trigger] Handler failed (action={r.ActionNo}): {ex.Message}"); }
             finally { r.Ask.Settle(generation); }
+        }
+
+        private static void InvokeScenarioLoad(Registration r, SaveData.Actor? heroine)
+        {
+            if (r.OnScenarioLoad == null) return;
+            try { r.OnScenarioLoad(heroine); }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[Trigger] Scenario-load callback failed (action={r.ActionNo}): {ex.Message}"); }
+        }
+
+        private static void InvokeCancel(Registration r)
+        {
+            if (r.OnCancel == null) return;
+            try { r.OnCancel(); }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[Trigger] Cancel callback failed (action={r.ActionNo}): {ex.Message}"); }
+        }
+
+        /// <summary>Drops all registrations and queued work during plugin unload.</summary>
+        internal static void ResetAll()
+        {
+            List<Registration> regs;
+            lock (_regs)
+            {
+                regs = new List<Registration>(_regs);
+                _regs.Clear();
+            }
+            // Registrations still owned by a dependent plugin are cancelled
+            // here too, so an unload never leaves action state armed.
+            foreach (var r in regs) InvokeCancel(r);
+            lock (_talkStarts) _talkStarts.Clear();
+            lock (_mainThread) _mainThread.Clear();
+            lock (_ticks) _ticks.Clear();
         }
 
         /// <summary>
@@ -302,11 +501,7 @@ namespace SVS_MAHelpers
         // Shared pump (main thread): runs queued work, then per-frame ticks.
         internal static void Pump()
         {
-            if (SaveGeneration.Poll())
-            {
-                // Reset callbacks ran; queued work belongs to the old save.
-                lock (_mainThread) _mainThread.Clear();
-            }
+            SaveGeneration.Poll();
 
             List<Action> due = new();
             lock (_mainThread)

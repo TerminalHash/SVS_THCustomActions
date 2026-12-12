@@ -121,9 +121,9 @@
       "template": "move100_traits/move_100_inlove.json"
     },
     {
-      "csv": "move100_traits_perveted.csv",
-      "file": "move100_traits/move_100_perveted.json",
-      "template": "move100_traits/move_100_perveted.json"
+      "csv": "move100_traits_perverted.csv",
+      "file": "move100_traits/move_100_perverted.json",
+      "template": "move100_traits/move_100_perverted.json"
     },
     {
       "csv": "move100_traits_shy.csv",

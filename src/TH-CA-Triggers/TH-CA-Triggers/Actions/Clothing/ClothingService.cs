@@ -1,11 +1,12 @@
 #nullable enable
+using SVS_MAHelpers;
 using System;
 using System.Collections.Generic;
 using SV.Chara;
 using SVS_ADVScenarioSwapper;
 using static SVS_MAHelpers.CharaUtil;
 
-namespace SVS_MAHelpers.Actions.Clothing
+namespace SVS_TH_CA_Triggers.Actions.Clothing
 {
     /// <summary>
     /// Clothing actions: 506/509 strip bra+shorts until the day ends, 507

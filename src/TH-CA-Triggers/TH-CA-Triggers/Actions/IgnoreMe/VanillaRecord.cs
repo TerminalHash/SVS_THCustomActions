@@ -1,9 +1,10 @@
 #nullable enable
+using SVS_MAHelpers;
 using System;
 using SV.Chara;
 using static SVS_MAHelpers.CharaUtil;
 
-namespace SVS_MAHelpers.Actions.IgnoreMe
+namespace SVS_TH_CA_Triggers.Actions.IgnoreMe
 {
     /// <summary>
     /// Vanilla agreement bookkeeping for KeepHimAway (CommandNo 0x4F, dec 79).

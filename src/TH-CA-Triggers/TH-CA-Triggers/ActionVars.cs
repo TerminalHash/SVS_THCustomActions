@@ -2,7 +2,7 @@
 // Essential variables for helper plugin, which is need for proper work of action.
 #nullable enable
 
-namespace SVS_MAHelpers
+namespace SVS_TH_CA_Triggers
 {
     internal static class ActionVars
     {
@@ -44,6 +44,10 @@ namespace SVS_MAHelpers
         // "Return the panties"
         internal const int ReturnPantiesActionNo = 510;
         internal const string ReturnPantiesAdvName = "a_510";
+
+        // "Massage/Touch"
+        internal const int MassageActionNo = 511;
+        internal const string MassageAdvName = "a_511";
 
         // Fallback map pool for MoveAway when the game's own adjacency data
         // yields nothing usable.

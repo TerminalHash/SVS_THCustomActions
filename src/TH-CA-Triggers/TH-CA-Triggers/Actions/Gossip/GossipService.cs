@@ -1,10 +1,11 @@
 #nullable enable
+using SVS_MAHelpers;
 using System;
 using System.Collections.Generic;
 using SV.Chara;
 using static SVS_MAHelpers.CharaUtil;
 
-namespace SVS_MAHelpers.Actions.Gossip
+namespace SVS_TH_CA_Triggers.Actions.Gossip
 {
     /// <summary>
     /// "I had fun with…" (action 508): after the ask talk ends, the asked NPC

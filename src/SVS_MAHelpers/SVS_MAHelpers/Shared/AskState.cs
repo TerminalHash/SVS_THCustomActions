@@ -9,7 +9,7 @@ namespace SVS_MAHelpers
     /// Lifetime: Begin on the action's a_NNN LoadFile, consumed by that action's
     /// trigger, settled by TriggerService after the handler returns.
     /// </summary>
-    internal sealed class AskState
+    public sealed class AskState
     {
         private readonly object _gate = new();
         private DateTime _askUtc = DateTime.MinValue;
@@ -102,9 +102,8 @@ namespace SVS_MAHelpers
         }
 
         /// <summary>
-        /// True only when the ending talk is the task that owned this ask.
-        /// Reference identity is preferred; an exact ordered pair is the
-        /// fallback for a re-created task. Unknown identity fails closed.
+        /// True only for the exact native task that owned this ask. A different
+        /// wrapper for the same native object still matches by pointer.
         /// </summary>
         internal bool MatchesTalk(object? task)
         {
@@ -112,20 +111,24 @@ namespace SVS_MAHelpers
             {
                 if (_identity == null) return false;
                 var tt = task as SV.Talk.TalkTaskBase;
-                if (tt != null)
+                if (tt == null) return false;
+                foreach (var owned in _identity.Tasks)
+                    if (ReferenceEquals(owned, tt)) return true;
+                try
                 {
-                    foreach (var t in _identity.Tasks)
-                        if (ReferenceEquals(t, tt)) return true;
+                    IntPtr pointer = tt.Pointer;
+                    if (pointer != IntPtr.Zero)
+                        foreach (var owned in _identity.Pointers)
+                            if (owned == pointer) return true;
                 }
+                catch { }
+                // Il2CppInterop can hand out a different wrapper for the same
+                // native task, and after-tasks re-create the task. The ordered
+                // slot pair, then the identified PC+NPC pair, are the fallbacks.
                 var pair = CharaUtil.OrderedPair(tt);
                 if (pair.HasValue)
-                {
                     foreach (var p in _identity.Pairs)
                         if (p.A == pair.Value.A && p.B == pair.Value.B) return true;
-                }
-                // Il2CppInterop can hand out a different wrapper for the same
-                // native task, and after-tasks re-create the task. The action's
-                // identified PC+NPC pair is the last, order-independent match.
                 if (_pcIdx >= 0 && _npcIdx >= 0 && CharaUtil.TaskHasPair(tt, _pcIdx, _npcIdx))
                     return true;
                 return false;
@@ -196,7 +199,11 @@ namespace SVS_MAHelpers
             }
         }
 
-        internal bool TakeRefused()
+        /// <summary>
+        /// Returns and clears the refusal flag captured for this ask. Called
+        /// once by the action handler before the ask is settled.
+        /// </summary>
+        public bool TakeRefused()
         {
             lock (_gate)
             {
@@ -216,7 +223,13 @@ namespace SVS_MAHelpers
             lock (_gate)
             {
                 if (_askUtc == DateTime.MinValue || _fired) return false;
-                if (actor == null) return false;
+                if (actor == null)
+                {
+                    bool changed = _pick != null;
+                    _pick = null;
+                    _pickSeenUtc = DateTime.MinValue;
+                    return changed;
+                }
                 if (ReferenceEquals(_pick, actor) && (DateTime.UtcNow - _pickSeenUtc) < TimeSpan.FromSeconds(3))
                     return false;
                 _pick = actor;
@@ -225,10 +238,14 @@ namespace SVS_MAHelpers
             }
         }
 
-        internal SaveData.Actor? Pick
+        /// <summary>Captured picker value. Copy it before the trigger handler returns.</summary>
+        public SaveData.Actor? Pick
         {
             get { lock (_gate) return _pick; }
         }
+
+        /// <summary>Live owner task for AfterAction-stage consumers; null for normal Talk-End handlers.</summary>
+        public SV.Talk.PCActiveTalkTask? Task { get; internal set; }
 
         internal void Settle(int generation)
         {

@@ -15,16 +15,24 @@ namespace SVS_MAHelpers
     /// cannot be observed, but a normal save load replaces the object.
     /// </para>
     /// </summary>
-    internal static class SaveGeneration
+    public static class SaveGeneration
     {
         private static readonly List<Action> _resets = new();
         private static object? _save;
         private static int _generation;
 
-        internal static void Register(Action reset)
+        /// <summary>Registers a callback that clears action-owned state on save load.</summary>
+        public static void Register(Action reset)
         {
             if (reset == null) return;
             lock (_resets) _resets.Add(reset);
+        }
+
+        /// <summary>Removes a previously registered reset callback.</summary>
+        public static void Unregister(Action reset)
+        {
+            if (reset == null) return;
+            lock (_resets) _resets.Remove(reset);
         }
 
         /// <summary>

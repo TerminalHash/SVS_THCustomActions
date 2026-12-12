@@ -1,11 +1,12 @@
 #nullable enable
+using SVS_MAHelpers;
 using System;
 using System.Collections.Generic;
 using SV.Chara;
 using SVS_ADVScenarioSwapper;
 using static SVS_MAHelpers.CharaUtil;
 
-namespace SVS_MAHelpers.Actions.StopHarassing
+namespace SVS_TH_CA_Triggers.Actions.StopHarassing
 {
     /// <summary>
     /// "Stop harassing…" (action 505), simplified logic: after the ask talk

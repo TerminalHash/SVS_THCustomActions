@@ -1,16 +1,14 @@
 #nullable enable
 using System;
+using System.Linq;
 using ADV;
 using HarmonyLib;
 
 namespace SVS_ADVScenarioSwapper
 {
     /// <summary>
-    /// One patch: set the ADVLoader tag before ADVLoader's own
-    /// <c>OpenData.Load</c> prefix (priority 200) resolves the variant file.
-    /// The asset name is deliberately not rewritten, so trigger and refusal
-    /// detection still see what the game asked for (<c>a_509</c>,
-    /// <c>no_0</c>, ...).
+    /// Sets ADVLoader tags before its priority-200 prefixes resolve variants.
+    /// Asset names stay unchanged so MAHelpers still sees a_NNN/no_0/n_0.
     /// </summary>
     internal static class Hooks
     {
@@ -19,23 +17,55 @@ namespace SVS_ADVScenarioSwapper
         internal static void PatchAll()
         {
             if (_harmony != null) return;
-            _harmony = Harmony.CreateAndPatchAll(typeof(Hooks), Plugin.GUID);
-            Plugin.Info("[Hooks] Harmony patches installed.");
+            var harmony = new Harmony(Plugin.GUID);
+            try
+            {
+                // PatchAll(Type) accepts a class with only method-level
+                // [HarmonyPatch] attributes; CreateClassProcessor(Type) needs a
+                // class-level one and silently installs nothing without it.
+                harmony.PatchAll(typeof(Hooks));
+                _harmony = harmony;
+                Plugin.Info($"[Hooks] Harmony patches installed ({harmony.GetPatchedMethods().Count()} methods).");
+            }
+            catch
+            {
+                try { harmony.UnpatchSelf(); } catch { }
+                throw;
+            }
         }
 
-        internal static void Unpatch()
+        internal static bool Unpatch()
         {
-            try { _harmony?.UnpatchSelf(); } catch { }
-            _harmony = null;
+            if (_harmony == null) return true;
+            try
+            {
+                _harmony.UnpatchSelf();
+                _harmony = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"[Hooks] Unpatch failed: {ex.Message}");
+                return false;
+            }
         }
 
         [HarmonyPrefix]
         [HarmonyPriority(300)]
         [HarmonyPatch(typeof(ADV.OpenData), nameof(ADV.OpenData.Load), typeof(string), typeof(string))]
-        private static void OpenDataLoadPrefix(string bundle, string asset)
+        private static void OpenDataLoadPrefix(ref string bundle, string asset)
         {
-            try { ScenarioSwap.OnOpenDataLoad(bundle, asset); }
+            try { ScenarioSwap.OnOpenDataLoad(bundle ??= "", asset); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Scenario swap failed: {ex.Message}"); }
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPriority(300)]
+        [HarmonyPatch(typeof(LowCharaADV), nameof(LowCharaADV.Load), typeof(string), typeof(string))]
+        private static void LowCharaLoadPrefix(ref string bundle, string asset)
+        {
+            try { ScenarioSwap.OnOpenDataLoad(bundle ??= "", asset); }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[Hooks] Low-poly scenario swap failed: {ex.Message}"); }
         }
     }
 }

@@ -1,4 +1,5 @@
 #nullable enable
+using SVS_MAHelpers;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -6,7 +7,7 @@ using Manager;
 using SV.Chara;
 using static SVS_MAHelpers.CharaUtil;
 
-namespace SVS_MAHelpers.Actions.MoveAway
+namespace SVS_TH_CA_Triggers.Actions.MoveAway
 {
     /// <summary>
     /// "Move away" (action 503): sends the asked NPC(s) out of the PC's current
