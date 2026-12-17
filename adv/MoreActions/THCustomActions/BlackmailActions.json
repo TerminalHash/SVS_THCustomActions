@@ -9,7 +9,8 @@
 			"ShowActionConditions":
 			{
 				"Sex": ["NPC","1"]
-			}
+			},
+			"BlackmailActionType": 1
 		},
 		"IsLewdAction": false,
 		"ActionTimeCost": 5,
@@ -62,6 +63,10 @@
 		"ActionID": 507,
 		"CategoryID": 9,
 		"ActionName": "Take off clothes",
+		"AdvanceOptions":
+		{
+			"BlackmailActionType": 1
+		},
 		"IsLewdAction": true,
 		"ActionTimeCost": 5,
 		"BaseJudgeRates": [],
